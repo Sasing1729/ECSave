@@ -1,0 +1,22 @@
+{
+  "name": "ECSave.EcsGateway",
+  "rootNamespace": "ECSave.EcsGateway",
+  "references": [
+    "ECSave.Contracts",
+    "Unity.Entities",
+    "Unity.Scenes",
+    "Unity.Collections",
+    "Unity.Burst",
+    "Unity.Mathematics",
+    "Unity.Mathematics.Extensions"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": true,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

@@ -1,0 +1,22 @@
+{
+  "name": "ECSave.Dod",
+  "rootNamespace": "ECSave.Dod",
+  "references": [
+    "ECSave.Contracts",
+    "ECSave.EcsGateway",
+    "ECSave.Codec",
+    "Unity.Entities",
+    "Unity.Collections",
+    "Unity.Burst",
+    "Unity.Mathematics"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": true,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

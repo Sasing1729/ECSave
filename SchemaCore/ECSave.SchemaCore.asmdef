@@ -1,0 +1,14 @@
+{
+  "name": "ECSave.SchemaCore",
+  "rootNamespace": "ECSave.Schema",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "ECSave.Baking",
+  "rootNamespace": "ECSave.Baking",
+  "references": [
+    "ECSave.EcsGateway",
+    "ECSave.SchemaCore",
+    "Unity.Entities",
+    "Unity.Entities.Hybrid",
+    "Unity.Collections"
+  ],
+  "autoReferenced": false
+}

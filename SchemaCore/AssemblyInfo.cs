@@ -1,0 +1,5 @@
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("ECSave.Baking")]
+[assembly: InternalsVisibleTo("ECSave.Editor")]
+[assembly: InternalsVisibleTo("ECSave.Tests.EditMode")]

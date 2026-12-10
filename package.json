@@ -1,0 +1,10 @@
+{
+  "name": "com.ecsave.core",
+  "displayName": "ECSave",
+  "version": "0.1.0",
+  "unity": "6000.6",
+  "description": "ECS save/load module (ECSave)",
+  "dependencies": {
+    "com.unity.entities": "6.6.0"
+  }
+}

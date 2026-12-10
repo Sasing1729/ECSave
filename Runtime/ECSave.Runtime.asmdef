@@ -1,0 +1,23 @@
+{
+    "name": "ECSave.Runtime",
+    "rootNamespace": "ECSave",
+    "references": [
+        "ECSave.Contracts",
+        "ECSave.EcsGateway",
+        "ECSave.Codec",
+        "ECSave.Dod",
+        "Unity.Entities",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.Burst", "UniTask"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [{ "name": "com.cysharp.unitask", "expression": "2.5.11", "define": "ECSAVE_HAS_UNITASK" }],
+    "noEngineReferences": false
+}
