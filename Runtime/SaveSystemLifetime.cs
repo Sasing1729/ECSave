@@ -119,6 +119,7 @@ namespace ECSave
             var operation = new OperationLease(this);
             if (Interlocked.CompareExchange(ref _activeOperation, operation, null) != null)
                 return FailureKind.ConcurrentExecution;
+            Tracking.OperationActive = true;
             lease = operation;
             return null;
         }
@@ -147,7 +148,11 @@ namespace ECSave
 
             internal OperationLease(SaveSystemLifetime lifetime) => _lifetime = lifetime;
 
-            public void Dispose() => Interlocked.CompareExchange(ref _lifetime._activeOperation, null, this);
+            public void Dispose()
+            {
+                if (Interlocked.CompareExchange(ref _lifetime._activeOperation, null, this) == this)
+                    _lifetime.Tracking.OperationActive = false;
+            }
         }
 
         private static void Release(BaseStateRecorder baseState, TrackingCoordinator tracking, PiStateManager state,

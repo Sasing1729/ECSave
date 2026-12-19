@@ -1,6 +1,9 @@
 using System;
+using Unity.Burst;
+using Unity.Burst.Intrinsics;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Profiling;
 using ECSave.EcsGateway.Unmanaged;
 
 namespace ECSave.EcsGateway.Managed
@@ -43,6 +46,14 @@ namespace ECSave.EcsGateway.Managed
                 EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
         }
 
+        internal static EntityQuery CreateTrackedLoadMappingTargets(EntityManager manager)
+        {
+            using var builder = new EntityQueryBuilder(Allocator.Temp);
+            return builder.WithAll<ECSaveTracked, ECSaveAlive>().WithNone<Prefab, ChunkHeader>()
+                .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState)
+                .Build(manager);
+        }
+
         internal static EntityQuery CreateLoadMappingTargets(EntityManager manager)
         {
             using var builder = new EntityQueryBuilder(Allocator.Temp);
@@ -58,6 +69,54 @@ namespace ECSave.EcsGateway.Managed
             if (!manager.IsQueryValid(query))
                 throw new ArgumentException("The restoration query must belong to the Load World and be valid.", nameof(query));
             return query.ToEntityArray(allocator);
+        }
+
+        internal static readonly ProfilerMarker RegionGatherWait = new ProfilerMarker("ECSave.Load.L0.RegionGatherWait");
+
+        internal static readonly ProfilerMarker RegionSchedule = new ProfilerMarker("ECSave.Load.L0.RegionSchedule");
+
+        internal static void GatherEntireLoadRegion(EntityManager manager, EntityQuery query, NativeArray<Entity> destination)
+        {
+            using var offsets = query.CalculateBaseEntityIndexArray(Allocator.TempJob);
+            Unity.Jobs.JobHandle pending;
+            using (RegionSchedule.Auto())
+                pending = new CopyLoadRegionJob
+                {
+                    EntityType = manager.GetEntityTypeHandle(),
+                    Offsets = offsets,
+                    Destination = destination
+                }.ScheduleParallel(query, default);
+            using (RegionGatherWait.Auto()) pending.Complete();
+        }
+
+        [BurstCompile]
+        private struct CopyLoadRegionJob : IJobChunk
+        {
+            [ReadOnly] public EntityTypeHandle EntityType;
+            [ReadOnly] public NativeArray<int> Offsets;
+            [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<Entity> Destination;
+
+            public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
+            {
+                var entities = chunk.GetNativeArray(EntityType);
+                int start = Offsets[unfilteredChunkIndex];
+                if (!useEnabledMask)
+                {
+                    NativeArray<Entity>.Copy(entities, 0, Destination, start, chunk.Count);
+                    return;
+                }
+                var rows = new ChunkEntityEnumerator(true, chunkEnabledMask, chunk.Count);
+                while (rows.NextEntityIndex(out int row)) Destination[start++] = entities[row];
+            }
+        }
+
+        internal static bool AllChunksHaveType(EntityManager manager, EntityQuery query, ComponentType type)
+        {
+            var handle = manager.GetDynamicComponentTypeHandle(type);
+            using var chunks = query.ToArchetypeChunkArray(Allocator.Temp);
+            foreach (var chunk in chunks)
+                if (!chunk.Has(ref handle)) return false;
+            return chunks.Length != 0;
         }
 
         internal static bool MatchesArchetype(EntityQuery query, Entity entity) => query.MatchesIgnoreFilter(entity);

@@ -12,12 +12,16 @@ namespace ECSave.Dod.Validation
         public readonly NativeArray<SectionEntry>.ReadOnly Sections;
         private readonly NativeArray<byte> _source;
 
-        internal SaveDataView(NativeArray<byte> bytes, in HeaderInfo header, NativeArray<SectionEntry> sections)
+        internal readonly NativeArray<SavedEntityRecord>.ReadOnly ValidatedRows;
+
+        internal SaveDataView(NativeArray<byte> bytes, in HeaderInfo header, NativeArray<SectionEntry> sections,
+            NativeArray<SavedEntityRecord> rows = default)
         {
             Bytes = bytes.AsReadOnly();
             Header = header;
             Sections = sections.AsReadOnly();
             _source = bytes;
+            ValidatedRows = rows.IsCreated ? rows.AsReadOnly() : default;
         }
 
         internal int EntityCount => Sections.Length == 0 ? 0 : checked((int)Sections[0].Count);
@@ -44,10 +48,10 @@ namespace ECSave.Dod.Validation
             var bytes = (byte*)NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(_source);
             int cursor = table.PayloadOffset + EntityTableFormat.HeaderSize;
             int end = table.PayloadOffset + table.Length;
+            var rows = (SavedEntityRecord*)destination.GetUnsafePtr();
             for (int i = 0; i < destination.Length; i++)
             {
-                if (!SavedEntityRecord.TryRead(bytes, ref cursor, end, out var row)) return false;
-                destination[i] = row;
+                if (!SavedEntityRecord.TryRead(bytes, ref cursor, end, out rows[i])) return false;
             }
             return cursor == end;
         }

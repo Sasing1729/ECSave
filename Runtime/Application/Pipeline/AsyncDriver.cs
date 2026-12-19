@@ -9,24 +9,34 @@ using Unity.Profiling;
 
 namespace ECSave.Application.Pipeline
 {
+    internal enum PipelineSchedule { Default, LoadWithWorkerRelease }
+
     internal static class AsyncDriver
     {
         private static readonly long FrameBudgetTicks = Stopwatch.Frequency / 1000;
+        [ThreadStatic] internal static long FrameDeadlineTicks;
         internal static readonly ProfilerMarker MainThreadWork = new ProfilerMarker("ECSave.AsyncPipeline.MainThread");
+        internal static readonly ProfilerMarker CompleteJobsWork = new ProfilerMarker("ECSave.AsyncPipeline.CompleteJobs");
+#if ENABLE_PROFILER
+        [ThreadStatic] internal static Action<StageWait, long> YieldTiming;
+#endif
 
         internal static void DriveToCompletion<TIn, TOut>(IStage<TIn, TOut> pipeline, TIn input,
-            StageServices services, Action<TOut> onCompleted, Action<Exception> onFailed) =>
-            Observe(NotifyCompletion(Drive(pipeline, input, services), onCompleted, onFailed));
+            StageServices services, Action<TOut> onCompleted, Action<Exception> onFailed, PipelineSchedule schedule = PipelineSchedule.Default) =>
+            Observe(NotifyCompletion(Drive(pipeline, input, services, schedule), onCompleted, onFailed));
 
-        internal static void CompleteAfterOffload(Action work, Action completion) => Observe(FinishAfterOffload(work, completion));
+        internal static void CompleteAfterOffload(Action work, Action completion, PipelineSchedule schedule) =>
+            Observe(FinishAfterOffload(work, completion, schedule));
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        private static async UniTask FinishAfterOffload(Action work, Action completion)
+        private static async UniTask FinishAfterOffload(Action work, Action completion, PipelineSchedule schedule)
 #else
-        private static async Awaitable FinishAfterOffload(Action work, Action completion)
+        private static async Awaitable FinishAfterOffload(Action work, Action completion, PipelineSchedule schedule)
 #endif
         {
-            try { await AsyncExecution.RunOnWorkerAsync(work); }
+            var timing = schedule == PipelineSchedule.LoadWithWorkerRelease
+                ? WorkerCompletion.ReleaseBuffers : WorkerCompletion.Default;
+            try { await AsyncExecution.RunOnWorkerAsync(work, timing); }
             finally { completion(); }
         }
 
@@ -65,19 +75,20 @@ namespace ECSave.Application.Pipeline
         }
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        public static async UniTask<TOut> Drive<TIn, TOut>(IStage<TIn, TOut> pipeline, TIn input, StageServices services)
+        public static async UniTask<TOut> Drive<TIn, TOut>(IStage<TIn, TOut> pipeline, TIn input, StageServices services, PipelineSchedule schedule = PipelineSchedule.Default)
 #else
-        public static async Awaitable<TOut> Drive<TIn, TOut>(IStage<TIn, TOut> pipeline, TIn input, StageServices services)
+        public static async Awaitable<TOut> Drive<TIn, TOut>(IStage<TIn, TOut> pipeline, TIn input, StageServices services, PipelineSchedule schedule = PipelineSchedule.Default)
 #endif
         {
             if (pipeline == null) throw new ArgumentNullException(nameof(pipeline));
             if (services == null) throw new ArgumentNullException(nameof(services));
 
+            bool workerLoad = schedule == PipelineSchedule.LoadWithWorkerRelease;
+            long frameStart = Stopwatch.GetTimestamp();
             IStageRun<TOut> run;
             using (MainThreadWork.Auto())
                 run = pipeline.Start(input, services);
             if (run == null) throw new InvalidOperationException("A pipeline stage returned a null run.");
-            long frameStart = Stopwatch.GetTimestamp();
 
             while (true)
             {
@@ -85,11 +96,30 @@ namespace ECSave.Application.Pipeline
                 using (MainThreadWork.Auto())
                 {
                     services.Gate.ThrowIfCancellationRequested();
-                    wait = run.Poll();
+                    FrameDeadlineTicks = frameStart + FrameBudgetTicks;
+                    try
+                    {
+#if UNITY_EDITOR && ENABLE_PROFILER
+                        var allocation = AsyncExecution.AllocationSample;
+                        if (allocation != null)
+                        {
+                            var counter = AsyncExecution.StartAllocationCount();
+                            try { wait = run.Poll(); }
+                            finally { allocation("MainPoll", AsyncExecution.FinishAllocationCount(counter)); }
+                        }
+                        else
+#endif
+                            wait = run.Poll();
+                    }
+                    finally { FrameDeadlineTicks = 0; }
                 }
-                if (wait != StageWait.NextFrame && Stopwatch.GetTimestamp() - frameStart >= FrameBudgetTicks)
+                bool overBudget = wait != StageWait.NextFrame && Stopwatch.GetTimestamp() - frameStart >= FrameBudgetTicks;
+                bool dispatchBeforeYield = overBudget && wait == StageWait.Offload && UnityEngine.Application.isPlaying;
+                if (overBudget && !dispatchBeforeYield)
                 {
-                    await YieldExecution(waitForNextFrame: false);
+                    if (wait == StageWait.None && workerLoad && services.Buffers.HasBuffers && services.Buffers.CanDisposeOnWorker)
+                        return run.Output;
+                    await YieldExecution(StageWait.None);
                     frameStart = Stopwatch.GetTimestamp();
                 }
                 switch (wait)
@@ -99,24 +129,45 @@ namespace ECSave.Application.Pipeline
                     case StageWait.Jobs:
                     {
                         var handle = run.PendingJobs;
-                        while (!handle.IsCompleted) await YieldExecution(waitForNextFrame: true);
+                        long usedTicks = 0;
+                        if (workerLoad && !handle.IsCompleted)
+                        {
+                            int frame = Time.frameCount;
+                            long elapsed = Stopwatch.GetTimestamp() - frameStart;
+                            await YieldExecution(StageWait.Jobs, checkLate: true);
+                            if (Time.frameCount == frame) usedTicks = elapsed;
+                        }
+                        while (!handle.IsCompleted)
+                        {
+                            await YieldExecution(StageWait.Jobs);
+                            usedTicks = 0;
+                        }
                         using (MainThreadWork.Auto())
+                        using (CompleteJobsWork.Auto())
                             handle.Complete();
-                        frameStart = Stopwatch.GetTimestamp();
+                        frameStart = Stopwatch.GetTimestamp() - usedTicks;
                         break;
                     }
                     case StageWait.Offload:
                     {
                         Action work = run.PendingWork;
                         if (work == null) throw new InvalidOperationException("An Offload wait requires pending work.");
-                        await AsyncExecution.RunOnWorkerAsync(work);
+                        int dispatchFrame = dispatchBeforeYield ? Time.frameCount : 0;
+                        try { await AsyncExecution.RunOnWorkerAsync(work, workerLoad ? WorkerCompletion.ContinueLoad : WorkerCompletion.Default); }
+                        finally
+                        {
+                            if (dispatchBeforeYield && Time.frameCount == dispatchFrame)
+                                await YieldExecution(StageWait.NextFrame);
+                        }
                         frameStart = Stopwatch.GetTimestamp();
                         break;
                     }
                     case StageWait.BaseState:
                     {
                         StoredErrorCode? error;
-                        try { error = await services.BaseStateWaiter.WaitAsync(services.Gate.Token); }
+                        var waiter = services.BaseStateWaiter ?? throw new InvalidOperationException(
+                            "Base State waiting was requested while Base Source is disabled.");
+                        try { error = await waiter.WaitAsync(services.Gate.Token); }
                         finally { await AsyncExecution.MainThreadAsync(); }
                         services.Gate.ThrowIfCancellationRequested();
                         if (error.HasValue) throw new PipelineFailureException(error.Value);
@@ -124,7 +175,7 @@ namespace ECSave.Application.Pipeline
                         break;
                     }
                     case StageWait.NextFrame:
-                        await YieldExecution(waitForNextFrame: true);
+                        await YieldExecution(StageWait.NextFrame);
                         frameStart = Stopwatch.GetTimestamp();
                         break;
                     default:
@@ -134,9 +185,9 @@ namespace ECSave.Application.Pipeline
         }
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        private static async UniTask YieldExecution(bool waitForNextFrame)
+        private static async UniTask YieldExecution(StageWait reason, bool checkLate = false)
 #else
-        private static async Awaitable YieldExecution(bool waitForNextFrame)
+        private static async Awaitable YieldExecution(StageWait reason, bool checkLate = false)
 #endif
         {
 #if UNITY_EDITOR
@@ -146,8 +197,14 @@ namespace ECSave.Application.Pipeline
                 return;
             }
 #endif
-            await AsyncExecution.WaitForFrameAsync(waitForNextFrame);
-
+#if ENABLE_PROFILER
+            var record = YieldTiming;
+            long start = record == null ? 0 : Stopwatch.GetTimestamp();
+#endif
+            await AsyncExecution.WaitForFrameAsync(reason != StageWait.None, checkLate);
+#if ENABLE_PROFILER
+            record?.Invoke(reason, Stopwatch.GetTimestamp() - start);
+#endif
         }
 
     }

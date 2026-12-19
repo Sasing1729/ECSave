@@ -17,19 +17,34 @@ namespace ECSave.Application.Tracking
         private readonly IDerivedIdentityLookup _derived;
         private readonly EntityQuery _destroyedTargets;
         private readonly EntityQuery _newTargets;
+        private readonly EntityQuery _trackedMappingTargets;
         private readonly bool _hasTrackableTypes;
         private readonly HashSet<Entity> _excludedEntities = new HashSet<Entity>();
         private EcsTrackingSystem _system;
         private bool _disposed;
+        private sealed class RestorationRequirements
+        {
+            internal bool FullRestore;
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<World, RestorationRequirements>
+            Requirements = new System.Runtime.CompilerServices.ConditionalWeakTable<World, RestorationRequirements>();
+        private readonly RestorationRequirements _requirements;
+        private List<PiStateRecord> _pendingOmissions;
+        internal bool OperationActive { get; set; }
+        internal bool RequiresFullRestore => _requirements.FullRestore;
+        internal void RequireFullRestore() => _requirements.FullRestore = true;
 
         internal World World => _world;
         internal PiStateManager PiState => _state;
+        internal EntityQuery? TrackedMappingTargets => _disposed ? null : _trackedMappingTargets;
 
         internal TrackingCoordinator(World world, PiStateManager state, in CompiledRegistryView registry,
             IDerivedIdentityLookup derived = null)
         {
             _world = world ?? throw new ArgumentNullException(nameof(world));
             _state = state ?? throw new ArgumentNullException(nameof(state));
+            _requirements = Requirements.GetValue(world, _ => new RestorationRequirements());
             _registry = registry;
             _derived = derived;
             using var typeStorage = new NativeList<ComponentType>(Allocator.Temp);
@@ -44,23 +59,35 @@ namespace ECSave.Application.Tracking
 
             var manager = EcsWorld.GetEntityManager(world);
             _destroyedTargets = EcsQueries.CreateDestroyedTrackingTargets(manager);
-            _hasTrackableTypes = trackableTypes.Length != 0;
-            if (!_hasTrackableTypes) return;
-            try { _newTargets = EcsQueries.CreateNewTrackingTargets(manager, ref trackableTypes); }
+            try { _trackedMappingTargets = EcsQueries.CreateTrackedLoadMappingTargets(manager); }
             catch
             {
                 EcsQueries.Dispose(_destroyedTargets);
                 throw;
             }
+            _hasTrackableTypes = trackableTypes.Length != 0;
+            if (!_hasTrackableTypes) return;
+            try { _newTargets = EcsQueries.CreateNewTrackingTargets(manager, ref trackableTypes); }
+            catch
+            {
+                EcsQueries.Dispose(_trackedMappingTargets);
+                EcsQueries.Dispose(_destroyedTargets);
+                throw;
+            }
         }
 
-        public void Tick()
+        public void Tick() => Synchronize(!OperationActive);
+
+        internal void SynchronizeForSerialization() => Synchronize(true);
+
+        private void Synchronize(bool canRelease)
         {
             var manager = GetManager();
             _excludedEntities.RemoveWhere(entity => !EcsStructural.EntityExists(manager, entity));
-            using var destroyed = ReadTargets(manager, _destroyedTargets, readMarkers: true);
+            using var destroyed = TrackingObservationReader.ReadTargets(manager, _destroyedTargets, readMarkers: true);
             using var pending = ReadNewTargets(manager);
-            ApplyDestructions(manager, destroyed.AsArray());
+            if (canRelease) ReleaseOmittedDeletions();
+            ApplyDestructions(manager, destroyed.AsArray(), canRelease);
             EnrollNewTargets(manager, pending.AsArray());
         }
 
@@ -252,49 +279,31 @@ namespace ECSave.Application.Tracking
         internal LoadTrackingProjection CaptureLoadProjection()
         {
             var manager = GetManager();
-            using var destroyed = ReadTargets(manager, _destroyedTargets, readMarkers: true);
-            using var pending = ReadNewTargets(manager);
+            using var destroyed = TrackingObservationReader.ReadTargets(manager, _destroyedTargets, readMarkers: true);
             using var observedDeaths = new NativeList<PiStateRecord>(destroyed.Length, Allocator.Temp);
-            using var derivedCandidates = new NativeList<PendingTrackingEntity>(pending.Length, Allocator.Temp);
             foreach (var row in destroyed.AsArray())
                 if (_state.TryGetTracked(row.Entity, row.Marker.Slot, row.Marker.Generation, out var record))
                     observedDeaths.AddNoResize(record);
-            if (_derived != null)
-                foreach (var row in pending.AsArray())
-                    if (!_excludedEntities.Contains(row.Entity) && _derived.TryGetDerived(row.Entity, out var id))
-                        derivedCandidates.AddNoResize(new PendingTrackingEntity { Entity = row.Entity, DerivedId = RequireDerived(id) });
+
+            if (_derived == null)
+            {
+                using var empty = new NativeArray<PendingTrackingEntity>(0, Allocator.Temp);
+                return LoadTrackingProjection.Create(_state, empty.AsReadOnly(), observedDeaths.AsArray().AsReadOnly());
+            }
+            using var pending = ReadNewTargets(manager);
+            using var derivedCandidates = new NativeList<PendingTrackingEntity>(pending.Length, Allocator.Temp);
+            foreach (var row in pending.AsArray())
+                if (!_excludedEntities.Contains(row.Entity) && _derived.TryGetDerived(row.Entity, out var id))
+                    derivedCandidates.AddNoResize(new PendingTrackingEntity { Entity = row.Entity, DerivedId = RequireDerived(id) });
 
             return LoadTrackingProjection.Create(_state, derivedCandidates.AsArray().AsReadOnly(), observedDeaths.AsArray().AsReadOnly());
         }
 
         private NativeList<TrackingObservation> ReadNewTargets(EntityManager manager) => _hasTrackableTypes
-            ? ReadTargets(manager, _newTargets, readMarkers: false)
+            ? TrackingObservationReader.ReadTargets(manager, _newTargets, readMarkers: false)
             : new NativeList<TrackingObservation>(0, Allocator.TempJob);
 
-        private static NativeList<TrackingObservation> ReadTargets(EntityManager manager, EntityQuery query, bool readMarkers)
-        {
-            int count = EcsQueries.CountMatchingEntities(query);
-            var observations = new NativeList<TrackingObservation>(count, Allocator.TempJob);
-            if (count == 0) return observations;
-            try
-            {
-                var processor = new TrackingDeltaJob
-                {
-                    Observations = observations,
-                    ReadMarkers = readMarkers,
-                    MarkerHandle = EcsTypes.GetTrackingMarkerHandle(manager),
-                };
-                ChunkJob<TrackingDeltaJob>.ScheduleOrdered(query, EcsTypes.GetEntityTypeHandle(manager), processor).Complete();
-                return observations;
-            }
-            catch
-            {
-                observations.Dispose();
-                throw;
-            }
-        }
-
-        private void ApplyDestructions(EntityManager manager, NativeArray<TrackingObservation> destroyed)
+        private void ApplyDestructions(EntityManager manager, NativeArray<TrackingObservation> destroyed, bool canRelease)
         {
             if (destroyed.Length == 0) return;
             using var storage = new NativeArray<Entity>(destroyed.Length, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
@@ -302,10 +311,33 @@ namespace ECSave.Application.Tracking
             for (int index = 0; index < destroyed.Length; index++)
             {
                 var row = destroyed[index];
-                _state.TryMarkDestroyed(row.Entity, row.Marker.Slot, row.Marker.Generation);
+                if (_state.TryMarkDestroyed(row.Entity, row.Marker.Slot, row.Marker.Generation, out var destroyedState) &&
+                    destroyedState.Id.Kind == StoredPersistentIdKind.AutoAssigned &&
+                    (destroyedState.Flags & PiFlags.CollectOnDestroy) != 0)
+                {
+                    if (canRelease)
+                    {
+                        if (_state.TryRelease(destroyedState)) RequireFullRestore();
+                    }
+                    else (_pendingOmissions ??= new List<PiStateRecord>()).Add(destroyedState);
+                }
                 entities[index] = row.Entity;
             }
             EcsStructural.RemoveTrackingMarkers(manager, entities);
+        }
+
+        private void ReleaseOmittedDeletions()
+        {
+            if (_pendingOmissions == null) return;
+            foreach (var candidate in _pendingOmissions)
+            {
+                if (!_state.TryGet(candidate.Id, out var current) || current.Slot != candidate.Slot ||
+                    current.Generation != candidate.Generation || current.Entity != candidate.Entity || current.Exists ||
+                    (current.Flags & (PiFlags.Destroyed | PiFlags.CollectOnDestroy)) != (PiFlags.Destroyed | PiFlags.CollectOnDestroy))
+                    continue;
+                if (_state.TryRelease(current)) RequireFullRestore();
+            }
+            _pendingOmissions = null;
         }
 
         private void EnrollNewTargets(EntityManager manager, NativeArray<TrackingObservation> pending)
@@ -383,6 +415,7 @@ namespace ECSave.Application.Tracking
             finally
             {
                 if (_hasTrackableTypes) EcsQueries.Dispose(_newTargets);
+                EcsQueries.Dispose(_trackedMappingTargets);
                 EcsQueries.Dispose(_destroyedTargets);
             }
         }

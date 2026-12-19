@@ -39,16 +39,10 @@ namespace ECSave.Dod.Store
 
     internal struct MappingTable
     {
+        internal bool CoversEntireRegion;
+        internal NativeArray<PiStateRecord> OriginalByRow;
         public NativeArray<Entity> RuntimeEntityOf;
         public NativeArray<MappingState> State;
         internal NativeArray<byte> KeepRuntimeIdentity;
-    }
-
-    internal enum ExistsState : byte { Exists = 1, Destroyed = 2, Missing = 3 }
-
-    internal struct ExistsResult
-    {
-        public NativeArray<ExistsState> State;
-        public NativeArray<Entity> Entity;
     }
 }

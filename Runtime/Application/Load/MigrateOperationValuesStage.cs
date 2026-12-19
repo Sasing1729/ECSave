@@ -28,8 +28,13 @@ namespace ECSave.Application.Load
 
     internal sealed class MigrateOperationValuesStage : IStage<ResolvedOperationMigrationPaths, LoadDecodeSections>
     {
-        public IStageRun<LoadDecodeSections> Start(in ResolvedOperationMigrationPaths input, StageServices services) =>
-            new ScheduleMigrationRun(in input, services);
+        internal static readonly Unity.Profiling.ProfilerMarker MainThreadWork = new Unity.Profiling.ProfilerMarker("ECSave.Load.MigrateOperationValues");
+
+        public IStageRun<LoadDecodeSections> Start(in ResolvedOperationMigrationPaths input, StageServices services)
+        {
+            using var measurement = MainThreadWork.Auto();
+            return new ScheduleMigrationRun(in input, services);
+        }
 
         private unsafe sealed class ScheduleMigrationRun : IStageRun<LoadDecodeSections>
         {
@@ -63,6 +68,7 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
+                using var measurement = MainThreadWork.Auto();
                 if (_completedStep != null) CheckCompletedStep();
                 if (_allScheduled)
                 {

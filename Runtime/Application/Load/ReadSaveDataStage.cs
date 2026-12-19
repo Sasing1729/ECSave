@@ -12,19 +12,25 @@ namespace ECSave.Application.Load
 {
     internal readonly struct LoadReadRequest
     {
-        internal readonly Func<Stream> OpenRead;
+        private readonly Func<Stream> _openRead;
+        private readonly byte[] _data;
         internal readonly bool CompressionEnabled;
+
+        internal LoadReadRequest(byte[] data, bool compressionEnabled)
+        {
+            _data = data ?? throw new ArgumentNullException(nameof(data));
+            _openRead = null;
+            CompressionEnabled = compressionEnabled;
+        }
+
+        internal Stream OpenRead() => _data == null ? _openRead() : new MemoryStream(_data, writable: false);
 
         internal LoadReadRequest(Func<Stream> openRead, bool compressionEnabled)
         {
-            OpenRead = openRead ?? throw new ArgumentNullException(nameof(openRead));
+            _data = null;
+            _openRead = openRead ?? throw new ArgumentNullException(nameof(openRead));
             CompressionEnabled = compressionEnabled;
         }
-    }
-
-    internal sealed class SaveStorageReadException : IOException
-    {
-        internal SaveStorageReadException(Exception inner) : base("Could not read SaveData from storage.", inner) { }
     }
 
     internal sealed class ReadSaveDataStage : IStage<LoadReadRequest, RawSaveBytes>
@@ -37,8 +43,12 @@ namespace ECSave.Application.Load
             return run.Output;
         }
 
-        public IStageRun<RawSaveBytes> Start(in LoadReadRequest input, StageServices services) =>
-            new Run(in input, services.Buffers, services.Gate);
+        internal static readonly Unity.Profiling.ProfilerMarker MainThreadWork = new Unity.Profiling.ProfilerMarker("ECSave.Load.ReadSaveData");
+
+        public IStageRun<RawSaveBytes> Start(in LoadReadRequest input, StageServices services)
+        {
+            return new Run(in input, services.Buffers, services.Gate);
+        }
 
         private sealed class Run : IStageRun<RawSaveBytes>
         {
@@ -64,6 +74,7 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
+                using var measurement = MainThreadWork.Auto();
                 if (_waiting) return StageWait.None;
                 _waiting = true;
                 return StageWait.Offload;
@@ -72,10 +83,7 @@ namespace ECSave.Application.Load
             private unsafe void Read()
             {
                 _gate.ThrowIfCancellationRequested();
-                Stream stream;
-                try { stream = _request.OpenRead() ?? throw new InvalidOperationException("OpenRead returned no stream."); }
-                catch (Exception error) { throw new SaveStorageReadException(error); }
-
+                var stream = _request.OpenRead() ?? throw new InvalidOperationException("Missing input stream.");
                 try
                 {
                     var prefix = new byte[Compression.HeaderSize];
@@ -107,12 +115,35 @@ namespace ECSave.Application.Load
                 finally
                 {
                     try { stream.Dispose(); }
-                    catch { /* Disposing storage must not replace the Load result. */ }
+                    catch { /* Disposing input must not replace the Load result. */ }
                 }
+            }
+
+            private unsafe RawSaveBytes ReadMemoryStream(MemoryStream stream, byte[] prefix, int prefixLength)
+            {
+                _gate.ThrowIfCancellationRequested();
+                long length = stream.Length - stream.Position + prefixLength;
+                if (length > SaveFormatConstants.MaxUncompressedSize)
+                    throw new PipelineFailureException(StoredErrorCode.LimitExceeded);
+                var output = _buffers.AllocateArray<byte>((int)length, NativeArrayOptions.UninitializedMemory);
+                var bytes = (byte*)output.GetUnsafePtr();
+                fixed (byte* source = prefix) UnsafeUtility.MemCpy(bytes, source, prefixLength);
+                for (int offset = prefixLength; offset < output.Length;)
+                {
+                    _gate.ThrowIfCancellationRequested();
+                    int size = Math.Min(Compression.BlockSize, output.Length - offset);
+                    int read = stream.Read(new Span<byte>(bytes + offset, size));
+                    if (read == 0) throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+                    offset += read;
+                }
+                return new RawSaveBytes(output);
             }
 
             private unsafe RawSaveBytes ReadPlain(Stream stream, byte[] prefix, int prefixLength)
             {
+                if (stream.GetType() == typeof(MemoryStream))
+                    return ReadMemoryStream((MemoryStream)stream, prefix, prefixLength);
+
                 var output = _buffers.AllocateList<byte>();
                 var block = ArrayPool<byte>.Shared.Rent(Compression.BlockSize);
                 try
@@ -208,10 +239,8 @@ namespace ECSave.Application.Load
                 int total = 0;
                 while (total < count)
                 {
-                _gate.ThrowIfCancellationRequested();
-                    int read;
-                    try { read = stream.Read(destination, offset + total, count - total); }
-                    catch (Exception error) { throw new SaveStorageReadException(error); }
+                    _gate.ThrowIfCancellationRequested();
+                    int read = stream.Read(destination, offset + total, count - total);
                     if (read == 0) break;
                     total += read;
                 }

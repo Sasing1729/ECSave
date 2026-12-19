@@ -8,8 +8,8 @@ namespace ECSave.Application.Pipeline
     {
         public StoredErrorCode ErrorCode { get; }
 
-        public PipelineFailureException(StoredErrorCode errorCode)
-            : base(errorCode.ToString())
+        public PipelineFailureException(StoredErrorCode errorCode, string message = null)
+            : base(message ?? errorCode.ToString())
         {
             ErrorCode = errorCode;
         }

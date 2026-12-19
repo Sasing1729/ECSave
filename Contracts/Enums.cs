@@ -22,6 +22,6 @@ namespace ECSave
 
     internal enum SectionKind : ushort
     {
-        EntityTable = 1, Component, Buffer, SharedComponent, ChunkComponent, BaseSource, FilterMatch, SingletonBindings,
+        EntityTable = 1, Component, Buffer, SharedComponent, ChunkComponent, BaseSource, FilterMatch, SingletonBindings, RestoreRequirements,
     }
 }

@@ -49,8 +49,9 @@ namespace ECSave.Application.Save
                 if (Output != null) return StageWait.None;
 
                 using var timing = Work.Auto();
-                _tracking.Tick();
-                if (_services.BaseSourceSave.IsEnabled && _services.BaseSourceSave.CountUnrecorded() != 0)
+                _tracking.SynchronizeForSerialization();
+                _services.RequiresFullRestore = _tracking.RequiresFullRestore;
+                if (_services.BaseSourceSave != null && _services.BaseSourceSave.CountUnrecorded() != 0)
                     throw new PipelineFailureException(StoredErrorCode.BaseStateMissing);
 
                 int count = _tracking.PiState.Count;

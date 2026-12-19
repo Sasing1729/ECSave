@@ -12,7 +12,7 @@ namespace ECSave.Application.Load
     {
         internal ushort FormatVersion { get; }
         internal ushort OldestSupported => SaveFormatConstants.CoreFormatVersion;
-        internal ushort NewestSupported => SaveFormatConstants.ExistingSingletonFormatVersion;
+        internal ushort NewestSupported => SaveFormatConstants.FullRestoreFormatVersion;
         internal bool IsNewer => FormatVersion > NewestSupported;
 
         internal InspectionFormatVersionException(ushort formatVersion) => FormatVersion = formatVersion;
@@ -85,7 +85,7 @@ namespace ECSave.Application.Load
 
         private static void CheckFormatVersion(ushort version)
         {
-            if (version < SaveFormatConstants.CoreFormatVersion || version > SaveFormatConstants.ExistingSingletonFormatVersion)
+            if (version < SaveFormatConstants.CoreFormatVersion || version > SaveFormatConstants.FullRestoreFormatVersion)
                 throw new InspectionFormatVersionException(version);
         }
     }

@@ -16,6 +16,32 @@ namespace ECSave.Application.Apply
         internal IApplyStep AddMissingTypes { get; }
         internal bool NeedsBaseSourceCreation { get; }
 
+        internal static bool OnlyRequiresCapturedTypes(in ApplyPlan plan, IReadOnlyList<LoadValueSection> sections)
+        {
+            var required = new int[sections.Count];
+            for (int i = 0; i < required.Length; i++)
+            {
+                required[i] = sections[i].RegistryIndex;
+                if (i > 0 && required[i - 1] >= required[i]) return false;
+            }
+            var entries = plan.Entries;
+            var indices = plan.RequiredTypeIndices;
+            int removalLength = plan.Removals.Length;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                var entry = entries[i];
+                if (entry.Action != PlanAction.Update || entry.RemoveCount != 0 ||
+                    (uint)entry.RemoveStart > (uint)removalLength ||
+                    entry.RequiredTypeCount != required.Length || entry.RequiredTypeStart < 0 ||
+                    entry.RequiredTypeStart > indices.Length - required.Length)
+                    return false;
+                for (int j = 0; j < required.Length; j++)
+                    if (indices[entry.RequiredTypeStart + j] != required[j])
+                        return false;
+            }
+            return true;
+        }
+
         internal LoadTypeSteps(EntityManager manager, in ApplyPlan plan, in CompiledRegistryView registry,
             BufferScope buffers)
         {
@@ -208,6 +234,7 @@ namespace ECSave.Application.Apply
 
             public StepResult Apply(ApplyContext context)
             {
+                using var timing = LoadApplyRunner.AddTypes.Auto();
                 var manager = context.Manager;
                 foreach (var batch in _batches)
                 {

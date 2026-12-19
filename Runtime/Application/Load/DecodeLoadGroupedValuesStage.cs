@@ -18,7 +18,13 @@ namespace ECSave.Application.Load
 
         internal DecodeLoadGroupedValuesStage(IReadOnlyList<IKernelScheduler> schedulers) => _schedulers = schedulers;
 
-        public IStageRun<PreparedLoad> Start(in PreparedLoad input, StageServices services) => new Run(input, services, _schedulers);
+        internal static readonly Unity.Profiling.ProfilerMarker MainThreadWork = new Unity.Profiling.ProfilerMarker("ECSave.Load.DecodeLoadGroupedValues");
+
+        public IStageRun<PreparedLoad> Start(in PreparedLoad input, StageServices services)
+        {
+            using var measurement = MainThreadWork.Auto();
+            return new Run(input, services, _schedulers);
+        }
 
         private unsafe sealed class Run : IStageRun<PreparedLoad>
         {
@@ -42,6 +48,7 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
+                using var measurement = MainThreadWork.Auto();
                 if (_staged != null)
                 {
                     if (_errors->WrittenCount != 0)

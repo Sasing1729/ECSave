@@ -17,6 +17,7 @@ namespace ECSave.Application.Tracking
     {
         private readonly Dictionary<StoredPersistentId, Entity> _derived;
         private readonly Dictionary<StoredPersistentId, PiStateRecord> _destroyed;
+        internal bool HasObservedDestruction => _destroyed.Count != 0;
 
         private LoadTrackingProjection(Dictionary<StoredPersistentId, Entity> derived, Dictionary<StoredPersistentId, PiStateRecord> destroyed)
         {

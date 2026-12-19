@@ -25,7 +25,15 @@ namespace ECSave.Application.Load
         internal ApplyGroupPreparation Prepare(ApplyContext context, in ApplyPlan plan,
             in CompiledRegistryView registry, BufferScope buffers)
         {
-            var manager = context.Manager;
+            foreach (var type in registry.Types)
+                if (type.Kind == TypeKind.SharedComponent || type.Kind == TypeKind.ChunkComponent)
+                    return PrepareGroups(context.Manager, in plan, in registry, buffers);
+            return new ApplyGroupPreparation(new RestoreOriginalChunkValuesStep(Array.Empty<ChunkValueApply>()), null);
+        }
+
+        private ApplyGroupPreparation PrepareGroups(EntityManager manager, in ApplyPlan plan,
+            in CompiledRegistryView registry, BufferScope buffers)
+        {
             var shared = new List<SharedValueChange>();
             var chunks = new List<ChunkValueApply>();
             var original = new List<ChunkValueApply>();

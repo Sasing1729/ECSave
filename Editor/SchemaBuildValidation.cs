@@ -31,7 +31,7 @@ namespace ECSave.Editor
             editorAssemblies.ExceptWith(playerAssemblies);
             try
             {
-                SchemaCli.ValidatePlayerBuild(project, RequiresTrustedBaseline(continuousIntegration, development, includesTests), baseline,
+                SchemaProjectValidation.ValidatePlayerBuild(project, RequiresTrustedBaseline(continuousIntegration, development, includesTests), baseline,
                     message => Debug.LogWarning(message), type => !editorAssemblies.Contains(type.Assembly.GetName().Name));
             }
             catch (SchemaUpdateException error)

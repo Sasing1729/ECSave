@@ -34,6 +34,53 @@ namespace ECSave.Dod.Store
         internal bool Exists => (Flags & PiFlags.Exists) != 0;
     }
 
+    internal readonly struct OriginalBinding
+    {
+        internal readonly int Slot;
+        private readonly uint _generation;
+        private readonly Entity _entity;
+
+        internal OriginalBinding(in PiStateRecord original)
+        {
+            Slot = original.Slot;
+            _generation = original.Generation;
+            _entity = original.Entity;
+        }
+
+        internal bool Matches(in PiStateRecord current) =>
+            Slot == current.Slot && _generation == current.Generation && _entity == current.Entity;
+    }
+
+    internal readonly struct MappingSlotLookup
+    {
+        private readonly UnsafeList<StoredPersistentId> _keys;
+        private readonly UnsafeList<byte> _flags;
+        private readonly TrackingSlotLookup _slots;
+        private readonly UnsafeHashMap<StoredPersistentId, int> _index;
+
+        internal MappingSlotLookup(in PiStore store)
+        {
+            _keys = store.Key;
+            _flags = store.Flags;
+            _slots = new TrackingSlotLookup(store.Entity, store.Generation);
+            _index = store.IndexOf;
+        }
+
+        internal bool TryRead(Entity entity, int slot, uint generation, out PiStateRecord binding)
+        {
+            binding = default;
+            if (!_slots.Matches(slot, generation, entity) || (_flags[slot] & PiFlags.Exists) == 0) return false;
+            binding = new PiStateRecord(_keys[slot], entity, slot, generation, _flags[slot]);
+            return binding.Id.IsValid;
+        }
+
+        internal bool HasLiveBinding(StoredPersistentId id) =>
+            _index.TryGetValue(id, out int slot) && (_flags[slot] & PiFlags.Exists) != 0;
+
+        internal bool IsIndexed(in PiStateRecord binding) =>
+            _index.TryGetValue(binding.Id, out int slot) && slot == binding.Slot;
+    }
+
     internal readonly struct TrackingSlotLookup
     {
         [ReadOnly] private readonly UnsafeList<Entity> _entities;
@@ -194,16 +241,30 @@ namespace ECSave.Dod.Store
             return true;
         }
 
+        internal bool TryRebindDestroyed(int slot, Entity entity, byte flags)
+        {
+            if ((uint)slot >= (uint)Key.Length || !Key[slot].IsValid ||
+                (Flags[slot] & PiFlags.Exists) != 0 || Generation[slot] == uint.MaxValue) return false;
+            Generation[slot]++;
+            Entity[slot] = entity;
+            Flags[slot] = flags;
+            return true;
+        }
+
         public bool Remove(int slot)
         {
             if ((uint)slot >= (uint)Key.Length || !Key[slot].IsValid) return false;
-            ReserveOne(ref FreeList);
+            bool reusable = Generation[slot] != uint.MaxValue;
+            if (reusable) ReserveOne(ref FreeList);
             IndexOf.Remove(Key[slot]);
             Key[slot] = default;
             Entity[slot] = default;
             Flags[slot] = 0;
-            Generation[slot] = unchecked(Generation[slot] + 1);
-            FreeList.Add(slot);
+            if (reusable)
+            {
+                Generation[slot]++;
+                FreeList.Add(slot);
+            }
             Count--;
             return true;
         }
@@ -211,12 +272,13 @@ namespace ECSave.Dod.Store
         internal bool RestoreReleased(in PiStateRecord original)
         {
             int slot = original.Slot;
-            if (!original.Id.IsValid || (uint)slot >= (uint)SlotCount || Key[slot].IsValid ||
-                Generation[slot] != unchecked(original.Generation + 1)) return false;
+            if (!original.Id.IsValid || (uint)slot >= (uint)SlotCount || Key[slot].IsValid) return false;
+            bool retired = original.Generation == uint.MaxValue;
+            if (Generation[slot] != (retired ? uint.MaxValue : original.Generation + 1)) return false;
             int index = FreeList.Length - 1;
             while (index >= 0 && FreeList[index] != slot) index--;
-            if (index < 0 || !IndexOf.TryAdd(original.Id, slot)) return false;
-            FreeList.RemoveAt(index);
+            if (retired != (index < 0) || !IndexOf.TryAdd(original.Id, slot)) return false;
+            if (!retired) FreeList.RemoveAt(index);
             Key[slot] = original.Id;
             Entity[slot] = original.Entity;
             Flags[slot] = original.Flags;

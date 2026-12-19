@@ -17,7 +17,7 @@ namespace ECSave
         CorruptedData, VersionMismatch, WorldIdentityMismatch, SchemaMigrationFailed, ValidationFailed,
         DestroyNotificationMissing, ConcurrentExecution, ApplyFailed, SnapshotConsistencyFailed,
         ContractViolation, SyncFailed, CapacityExceeded, BaseStateUnavailable, BaseSourceUnresolved,
-        CompatibilityFailed, FeatureMismatch, StorageFailed
+        CompatibilityFailed, FeatureMismatch
     }
     public enum DiagnosticCode
     {
@@ -67,6 +67,7 @@ namespace ECSave
     public readonly struct SaveDataInfo
     {
         public ushort FormatVersion { get; }
+        public bool RequiresFullRestore => FormatVersion == SaveFormatConstants.FullRestoreFormatVersion;
         public ushort GameDataVersion { get; }
         public int EntityCount { get; }
         public int PersistentIdExistsCount { get; }
@@ -83,12 +84,12 @@ namespace ECSave
         }
     }
 
-    public readonly struct SaveResult
+    public readonly struct SerializeResult
     {
         private static readonly IReadOnlyList<WarningItem> NoWarnings = Array.Empty<WarningItem>();
         private static readonly IReadOnlyList<DiagnosticItem> NoDiagnostics = Array.Empty<DiagnosticItem>();
         public ResultKind Kind { get; }
-        public bool IsSuccess => Kind == ResultKind.Success || Kind == ResultKind.SuccessWithWarnings;
+        public bool IsSuccess => Data != null && (Kind == ResultKind.Success || Kind == ResultKind.SuccessWithWarnings);
         public bool IsFailure => Kind == ResultKind.Failure || Kind == ResultKind.RollbackFailure;
         public bool IsCanceled => Kind == ResultKind.Canceled;
         public bool IsRollbackFailed => Kind == ResultKind.RollbackFailure;
@@ -96,13 +97,14 @@ namespace ECSave
         public IReadOnlyList<WarningItem> Warnings { get; }
         public IReadOnlyList<DiagnosticItem> Diagnostics { get; }
         public SaveDataInfo? Info { get; }
+        public byte[] Data { get; }
 
-        internal SaveResult(ResultKind kind, FailureKind? failureKind = null,
+        internal SerializeResult(ResultKind kind, FailureKind? failureKind = null,
             IReadOnlyList<WarningItem> warnings = null, IReadOnlyList<DiagnosticItem> diagnostics = null,
-            SaveDataInfo? info = null)
+            SaveDataInfo? info = null, byte[] data = null)
         {
             Kind = kind; FailureKind = failureKind;
-            Warnings = warnings ?? NoWarnings; Diagnostics = diagnostics ?? NoDiagnostics; Info = info;
+            Warnings = warnings ?? NoWarnings; Diagnostics = diagnostics ?? NoDiagnostics; Info = info; Data = data;
         }
     }
 

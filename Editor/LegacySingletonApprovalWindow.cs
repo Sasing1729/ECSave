@@ -51,7 +51,7 @@ namespace ECSave.Editor
             var component = new PopupField<string>("Component", names, 0);
             root.Add(component);
             var mode = new PopupField<string>("Apply approval to",
-                new List<string> { "One legacy save file", "A legacy game data version", "Changed version 4 restore conditions" }, 0);
+                new List<string> { "One legacy save file", "A legacy game data version", "Changed singleton restore conditions" }, 0);
             root.Add(mode);
             var versionOptions = new VisualElement();
             var version = new IntegerField("Old game data version");
@@ -85,14 +85,14 @@ namespace ECSave.Editor
                     var type = _components[component.index];
                     if (mode.index == 2)
                     {
-                        reviewed = SchemaCli.InspectSingletonConditionChange(_project, _scope, type, path, out var typeNames);
+                        reviewed = SchemaRestoreApprovals.InspectSingletonConditionChange(_project, _scope, type, path, out var typeNames);
                         conditionFile = path;
                         details.messageType = HelpBoxMessageType.Info;
                         details.text = $"{Path.GetFileName(path)} · Restore conditions changed\n{string.Join("\n", typeNames)}";
                         sameRole.style.display = DisplayStyle.Flex;
                         return;
                     }
-                    var schema = SchemaCli.ReadLock(Path.Combine(_project, SchemaCli.DefaultLock));
+                    var schema = SchemaProjectFiles.ReadLock(Path.Combine(_project, SchemaProjectFiles.DefaultLock));
                     ulong key = schema.Types.Single(entry => entry.Kind == "component" && entry.FullName == type.FullName).TypeKey;
                     var savedRows = LegacySingletonMigration.Inspect(() => File.OpenRead(path), key,
                         out _fileVersion, out _fileIdentity, out _fingerprint);
@@ -125,8 +125,8 @@ namespace ECSave.Editor
                     if (mode.index == 2)
                     {
                         if (conditionFile == null || !sameRole.value)
-                            throw new InvalidOperationException("Choose a version 4 save and confirm that its group should use the current conditions.");
-                        SchemaCli.PublishSingletonConditionApproval(_project, _scope, type, conditionFile, in reviewed);
+                            throw new InvalidOperationException("Choose a version 4 or later save with singleton bindings and confirm that its group should use the current conditions.");
+                        SchemaRestoreApprovals.PublishSingletonConditionApproval(_project, _scope, type, conditionFile, in reviewed);
                     }
                     else
                     {
@@ -137,7 +137,7 @@ namespace ECSave.Editor
                             throw new InvalidOperationException("Enter the old version and confirm that the matching saves used the same role.");
                         string identity = useFile ? _fileIdentity :
                             string.IsNullOrEmpty(worldIdentity.value) ? null : new WorldIdentity(worldIdentity.value).Value;
-                        SchemaCli.PublishLegacySingletonApproval(_project, _scope, type,
+                        SchemaRestoreApprovals.PublishLegacySingletonApproval(_project, _scope, type,
                             useFile ? _fileVersion : (ushort)version.value, identity, useFile ? _fingerprint : null,
                             useFile && rows.choices.Count > 1 ? (int?)rows.value : null);
                     }

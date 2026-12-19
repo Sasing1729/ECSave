@@ -16,7 +16,7 @@ namespace ECSave.Application.Diagnostics
             _failuresEnabled = failuresEnabled;
         }
 
-        internal void Write(SaveResult result) => Write("Save", result.Kind, result.FailureKind, result.Warnings, result.Diagnostics);
+        internal void Write(SerializeResult result) => Write("Save", result.Kind, result.FailureKind, result.Warnings, result.Diagnostics);
 
         internal void Write(LoadResult result) => Write("Load", result.Kind, result.FailureKind, result.Warnings, result.Diagnostics);
 

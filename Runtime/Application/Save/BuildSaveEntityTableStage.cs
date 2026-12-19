@@ -18,17 +18,15 @@ namespace ECSave.Application.Save
         internal readonly SnapshotData Data;
         internal readonly EntityTable Table;
         internal readonly NativeArray<byte> EntityTablePayload;
-        internal readonly NativeArray<PiStateRecord>.ReadOnly AutoTombstones;
         internal readonly int LivePiCount;
         internal readonly int EntityOrderVersion;
 
         internal IndexedSaveSnapshot(SnapshotData data, EntityTable table, NativeArray<byte> entityTablePayload,
-            NativeArray<PiStateRecord>.ReadOnly autoTombstones, int livePiCount, int entityOrderVersion)
+            int livePiCount, int entityOrderVersion)
         {
             Data = data;
             Table = table;
             EntityTablePayload = entityTablePayload;
-            AutoTombstones = autoTombstones;
             LivePiCount = livePiCount;
             EntityOrderVersion = entityOrderVersion;
         }
@@ -57,7 +55,6 @@ namespace ECSave.Application.Save
             private SnapshotData _data;
             private NativeArray<byte> _payload;
             private NativeArray<int> _bitCounts;
-            private NativeArray<PiStateRecord>.ReadOnly _autoTombstones;
             private int _livePiCount;
 
             public JobHandle PendingJobs { get; private set; }
@@ -92,15 +89,13 @@ namespace ECSave.Application.Save
                 }
                 _snapshot.FilterMatchScratch.Dispose();
                 _data.FilterMatchEntities = default;
-                Output = new IndexedSaveSnapshot(_data, _table, _payload, _autoTombstones, _livePiCount, _snapshot.EntityOrderVersion);
+                Output = new IndexedSaveSnapshot(_data, _table, _payload, _livePiCount, _snapshot.EntityOrderVersion);
                 return StageWait.None;
             }
 
             private void BuildTable()
             {
-                var autoTombstones = _buffers.AllocateList<PiStateRecord>();
-                _table = Build(in _snapshot, _buffers, autoTombstones, out _livePiCount);
-                _autoTombstones = autoTombstones.AsArray().AsReadOnly();
+                _table = Build(in _snapshot, _buffers, out _livePiCount);
             }
 
             private void Schedule()
@@ -154,7 +149,7 @@ namespace ECSave.Application.Save
         }
 
         private static EntityTable Build(in CapturedSaveSnapshot snapshot, BufferScope buffers,
-            NativeList<PiStateRecord> autoTombstones, out int livePiCount)
+            out int livePiCount)
         {
             using var timing = BuildWork.Auto();
             int piCount = snapshot.PiStates.Length;
@@ -166,7 +161,7 @@ namespace ECSave.Application.Save
             var positions = new UnsafeHashMap<Entity, int>(piCount, Allocator.Persistent);
             try
             {
-                var table = BuildRows(in snapshot, sortedPi, ref positions, buffers, autoTombstones, out livePiCount);
+                var table = BuildRows(in snapshot, sortedPi, ref positions, buffers, out livePiCount);
                 buffers.Own(positions);
                 return table;
             }
@@ -178,7 +173,7 @@ namespace ECSave.Application.Save
         }
 
         private static EntityTable BuildRows(in CapturedSaveSnapshot snapshot, NativeArray<PiStateRecord> sortedPi,
-            ref UnsafeHashMap<Entity, int> positions, BufferScope buffers, NativeList<PiStateRecord> autoTombstones, out int livePiCount)
+            ref UnsafeHashMap<Entity, int> positions, BufferScope buffers, out int livePiCount)
         {
             int piCount = sortedPi.Length;
             for (int i = 0; i < piCount; i++)
@@ -218,8 +213,6 @@ namespace ECSave.Application.Save
                 table.Source[i] = record.Exists ? record.Entity : Entity.Null;
                 if (record.Exists) livePiCount++;
             }
-            foreach (var record in snapshot.PiStates)
-                if (!record.Exists && record.Id.Kind == StoredPersistentIdKind.AutoAssigned) autoTombstones.Add(record);
             for (int i = 0; i < sortedLogical.Length; i++)
             {
                 int index = piCount + i;

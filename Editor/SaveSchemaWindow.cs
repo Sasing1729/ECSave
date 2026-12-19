@@ -39,7 +39,7 @@ namespace ECSave.Editor
         [MenuItem("Window/ECSave/Save Schema")]
         private static void Open() => GetWindow<SaveSchemaWindow>("ECSave Save Schema");
 
-        private static string GeneratedPath => $"{SchemaCli.GeneratedDirectory}/{LockDataPublisher.SourceName}";
+        private static string GeneratedPath => $"{SchemaProjectFiles.GeneratedDirectory}/{LockDataPublisher.SourceName}";
 
         public void CreateGUI()
         {
@@ -173,7 +173,7 @@ namespace ECSave.Editor
             var files = new Foldout { text = "Project files" };
             files.Add(new Label("ECSave.lock.json · project root (shared by all SaveScopes)")
                 { style = { whiteSpace = WhiteSpace.Normal } });
-            _openLock = new Button(() => EditorUtility.RevealInFinder(Path.Combine(ProjectDirectory, SchemaCli.DefaultLock)))
+            _openLock = new Button(() => EditorUtility.RevealInFinder(Path.Combine(ProjectDirectory, SchemaProjectFiles.DefaultLock)))
                 { text = "Reveal schema lock" };
             files.Add(_openLock);
             root.Add(files);
@@ -260,7 +260,7 @@ namespace ECSave.Editor
                 }
 
                 bool reviewed = false;
-                var status = SchemaCli.InspectSetup(ProjectDirectory, matches[0], _ => { }, _ => reviewed = true);
+                var status = SchemaProjectUpdate.InspectSetup(ProjectDirectory, matches[0], _ => { }, _ => reviewed = true);
                 SetScopeRow(name, ScopeStatus(status.Ready, status.CanUpdate, reviewed));
             }).Every(50);
         }
@@ -353,7 +353,7 @@ namespace ECSave.Editor
             }
 
             var lines = new List<string>();
-            var status = SchemaCli.InspectSetup(ProjectDirectory, scope, lines.Add, stamp => _reviewedStamp = stamp, OtherScopes);
+            var status = SchemaProjectUpdate.InspectSetup(ProjectDirectory, scope, lines.Add, stamp => _reviewedStamp = stamp, OtherScopes);
             if (status.Ready)
             {
                 var singletonTypes = LegacySingletonApprovalWindow.ListComponents(scope);
@@ -381,7 +381,7 @@ namespace ECSave.Editor
 
         private IReadOnlyList<string> OtherScopes(string name)
         {
-            _scopeUsage ??= SchemaCli.ReadScopeUsage(_scopeTypes);
+            _scopeUsage ??= SchemaScopeReader.ReadScopeUsage(_scopeTypes);
             if (!_scopeUsage.TryGetValue(name, out var scopes)) return Array.Empty<string>();
             var affected = scopes.Where(scope => scope != selectedScope).ToArray();
             _affectedScopes.UnionWith(affected);
@@ -393,7 +393,7 @@ namespace ECSave.Editor
 
         private void RefreshFileActions()
         {
-            _openLock.SetEnabled(File.Exists(Path.Combine(ProjectDirectory, SchemaCli.DefaultLock)));
+            _openLock.SetEnabled(File.Exists(Path.Combine(ProjectDirectory, SchemaProjectFiles.DefaultLock)));
         }
 
         private static void OpenAsset(string path)
@@ -433,8 +433,7 @@ namespace ECSave.Editor
             string path = Path.Combine(ProjectDirectory, GeneratedPath);
             string before = File.Exists(path) ? File.ReadAllText(path) : null;
             var output = new List<string>();
-            int result = SchemaCli.RunCommand(ProjectDirectory, new[] { "schema", "update", "--scope", selectedScope }, output.Add, reviewedStamp);
-            if (result == 0)
+            if (SchemaProjectUpdate.UpdateReviewedScope(ProjectDirectory, selectedScope, reviewedStamp, output.Add))
             {
                 awaitingCompilation = before != File.ReadAllText(path);
                 compilationFailed = false;

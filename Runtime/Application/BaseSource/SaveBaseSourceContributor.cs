@@ -11,7 +11,6 @@ using ECSave.Model;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
-using Unity.Jobs;
 
 namespace ECSave.Application.BaseSource
 {
@@ -35,15 +34,13 @@ namespace ECSave.Application.BaseSource
             _buffers = buffers;
         }
 
-        public bool IsEnabled => true;
         public int CountUnrecorded() => _recorder.UnrecordedCount;
 
-        public JobHandle ScheduleDelta(in SaveDeltaInput input, JobHandle dependency, out DeltaResult result)
+        public void CompactDelta(ref SnapshotData snapshotData, NativeArray<PiStateRecord>.ReadOnly piStates)
         {
-            dependency.Complete();
             CaptureBaselines();
             var active = new Dictionary<Entity, Member>();
-            foreach (var pi in input.PiStates)
+            foreach (var pi in piStates)
             {
                 if (pi.Id.Kind != StoredPersistentIdKind.Derived) continue;
                 if (!_members.TryGetValue(pi.Id, out var member))
@@ -55,7 +52,6 @@ namespace ECSave.Application.BaseSource
                 if (pi.Exists && !active.TryAdd(pi.Entity, member))
                     throw new PipelineFailureException(StoredErrorCode.SnapshotInconsistent);
             }
-            var snapshotData = input.Snapshot;
             var registry = _registry.View;
             for (int index = 0; index < snapshotData.TypeCount; index++)
             {
@@ -63,8 +59,6 @@ namespace ECSave.Application.BaseSource
                 if (type.Kind == TypeKind.ChunkComponent) continue;
                 CompactType(ref snapshotData, index, in type, active);
             }
-            result = new DeltaResult { Snapshot = snapshotData };
-            return default;
         }
 
         private void CaptureBaselines()

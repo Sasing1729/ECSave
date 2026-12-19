@@ -44,13 +44,12 @@ namespace ECSave
 
     internal sealed class EncryptedSaveWriteStream : EncryptedSaveStream
     {
-        internal readonly EncryptedSaveStorage Owner;
         private int _count;
         private bool _completionStarted;
         private bool _failed;
 
-        internal EncryptedSaveWriteStream(EncryptedSaveStorage owner, Stream inner, SaveEncryptionRecords records)
-            : base(inner, records) => Owner = owner;
+        internal EncryptedSaveWriteStream(Stream inner, SaveEncryptionRecords records)
+            : base(inner, records) { }
 
         public override bool CanRead => false;
         public override bool CanWrite => !IsDisposed && !_completionStarted && !_failed;
@@ -81,16 +80,11 @@ namespace ECSave
             FlushPending();
         }
 
-        internal Stream StartCompletion()
+        internal void Finish()
         {
             ThrowIfDisposed();
             if (_completionStarted) throw new InvalidOperationException("The write is already complete.");
             _completionStarted = true;
-            return Inner;
-        }
-
-        internal void Finish()
-        {
             if (_failed) throw new IOException("An encrypted write has already failed.");
             if (_count != 0) WriteRecord(_count);
             WriteRecord(0);

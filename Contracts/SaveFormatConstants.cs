@@ -9,6 +9,8 @@ namespace ECSave
         public const ushort SectionScopedBaseSourceVersion = 2;
         public const ushort InstanceScopedBaseSourceVersion = 3;
         public const ushort ExistingSingletonFormatVersion = 4;
+        public const ushort FullRestoreFormatVersion = 5;
+        public const byte RequireFullRestore = 1;
         public const int HeaderFixedSize = 16;            // 実際の大きさは + WorldIdentityLength
         public const int MaxWorldIdentityBytes = 1024;
         public const int MaxSectionCount = 65535;

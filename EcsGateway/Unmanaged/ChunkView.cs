@@ -44,6 +44,9 @@ namespace ECSave.EcsGateway.Unmanaged
         public unsafe void* GetComponentDataPtrRO(ref TypeAccess access) =>
             _chunk.GetComponentDataPtrRO(ref access.ComponentHandle);
 
+        internal NativeArray<byte> GetComponentBytes(ref TypeAccess access, int stride) =>
+            _chunk.GetDynamicComponentDataArrayReinterpret<byte>(ref access.ComponentHandle, stride);
+
         internal unsafe T* GetComponentDataPtrRW<T>(ref ComponentTypeHandle<T> typeHandle)
             where T : unmanaged, IComponentData =>
             (T*)_chunk.GetRequiredComponentDataPtrRW<T>(ref typeHandle);

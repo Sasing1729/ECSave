@@ -67,45 +67,43 @@ namespace ECSave
         public TrackingService Tracking { get; }
         public BaseSourceService BaseSource { get; }
 
-        public SaveResult Save(ISaveStorage storage, SaveOptions options = default)
+        public SerializeResult Serialize(SaveOptions options = default)
         {
-            var failure = Begin(storage, true, new ExecutionOptions(detectUnregisteredTypes: options.DetectUnregisteredTypes),
-                default, out var execution);
+            var failure = BeginSerialize(options, default, out var execution);
             if (failure.HasValue) return RejectSave(failure.Value);
-            var operation = CreateSave(storage);
+            var operation = CreateSave();
             return execution.Run(operation, Lifetime.Tracking, operation.ResolveFailure);
         }
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        public UniTask<SaveResult> SaveAsync(ISaveStorage storage, SaveOptions options = default, CancellationToken ct = default)
+        public UniTask<SerializeResult> SerializeAsync(SaveOptions options = default, CancellationToken ct = default)
 #else
-        public Awaitable<SaveResult> SaveAsync(ISaveStorage storage, SaveOptions options = default, CancellationToken ct = default)
+        public Awaitable<SerializeResult> SerializeAsync(SaveOptions options = default, CancellationToken ct = default)
 #endif
         {
             OperationExecution execution;
             SaveOperation operation;
             using (AsyncAdmissionWork.Auto())
             {
-                var failure = Begin(storage, true, new ExecutionOptions(detectUnregisteredTypes: options.DetectUnregisteredTypes),
-                    ct, out execution);
+                var failure = BeginSerialize(options, ct, out execution);
                 if (failure.HasValue) return RejectSaveAsync(failure.Value);
-                operation = CreateSave(storage);
+                operation = CreateSave(reservePiOnWorker: true);
             }
             return execution.RunAsync(operation, Lifetime.Tracking, operation.ResolveFailure);
         }
 
-        public LoadResult Load(ISaveStorage storage, RestoreRegion region = default, LoadOptions options = default)
+        public LoadResult Deserialize(byte[] data, RestoreRegion region = default, LoadOptions options = default)
         {
-            var failure = Begin(storage, IsValid(options), LoadExecutionOptions(options), default, out var execution);
+            var failure = BeginDeserialize(data, options, default, out var execution);
             if (failure.HasValue) return RejectLoad(failure.Value);
-            var request = new LoadReadRequest(storage.OpenRead, _definition.RuntimeSettings.CompressionEnabled);
+            var request = new LoadReadRequest(data, _definition.RuntimeSettings.CompressionEnabled);
             return execution.Run(CreateLoad(region), request, LoadOperationPipeline.ResolveFailure);
         }
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        public UniTask<LoadResult> LoadAsync(ISaveStorage storage, RestoreRegion region = default,
+        public UniTask<LoadResult> DeserializeAsync(byte[] data, RestoreRegion region = default,
 #else
-        public Awaitable<LoadResult> LoadAsync(ISaveStorage storage, RestoreRegion region = default,
+        public Awaitable<LoadResult> DeserializeAsync(byte[] data, RestoreRegion region = default,
 #endif
             LoadOptions options = default, CancellationToken ct = default)
         {
@@ -114,9 +112,9 @@ namespace ECSave
             IStage<LoadReadRequest, LoadResult> operation;
             using (AsyncAdmissionWork.Auto())
             {
-                var failure = Begin(storage, IsValid(options), LoadExecutionOptions(options), ct, out execution);
+                var failure = BeginDeserialize(data, options, ct, out execution);
                 if (failure.HasValue) return RejectLoadAsync(failure.Value);
-                request = new LoadReadRequest(storage.OpenRead, _definition.RuntimeSettings.CompressionEnabled);
+                request = new LoadReadRequest(data, _definition.RuntimeSettings.CompressionEnabled);
                 operation = CreateLoad(region);
             }
             return execution.RunAsync(operation, request, LoadOperationPipeline.ResolveFailure);
@@ -134,19 +132,25 @@ namespace ECSave
             return scope.Build();
         }
 
-        private FailureKind? Begin(ISaveStorage storage, bool valid, ExecutionOptions options, CancellationToken ct,
-            out OperationExecution execution)
+        private FailureKind? BeginSerialize(SaveOptions options, CancellationToken ct, out OperationExecution execution)
         {
             execution = null;
-            if (!Lifetime.CanExecute || storage == null || !valid) return FailureKind.ContractViolation;
-            var resolver = Lifetime.BaseState == null ? null : new BaseSourceResolver(Lifetime.BaseState, Lifetime.BaseSourceSettings,
-                Lifetime.Registry, Lifetime.Tracking, BaseSource.StreamingProvider, Lifetime.SetWaitingForBaseState);
-            return OperationExecution.TryBegin(Lifetime, options, out execution, ct, baseState: resolver);
+            if (!Lifetime.CanExecute) return FailureKind.ContractViolation;
+            var settings = new ExecutionOptions(detectUnregisteredTypes: options.DetectUnregisteredTypes);
+            return OperationExecution.TryBeginSerialize(Lifetime, settings, out execution, ct);
         }
 
-        private SaveOperation CreateSave(ISaveStorage storage) => new SaveOperation(_definition.GameDataVersion, _worldIdentity,
+        private FailureKind? BeginDeserialize(byte[] data, LoadOptions options, CancellationToken ct, out OperationExecution execution)
+        {
+            execution = null;
+            if (!Lifetime.CanExecute || data == null || !IsValid(options)) return FailureKind.ContractViolation;
+            return OperationExecution.TryBeginDeserialize(Lifetime, LoadExecutionOptions(options), out execution, ct,
+                BaseSource.StreamingProvider);
+        }
+
+        private SaveOperation CreateSave(bool reservePiOnWorker = false) => new SaveOperation(_definition.GameDataVersion, _worldIdentity,
             _definition.EntitySelections, Lifetime.Registry.Schedulers, _definition.RuntimeSettings.CompressionEnabled,
-            storage, _definition.IgnoredUnregisteredTypes, _definition.RuntimeSettings);
+            _definition.IgnoredUnregisteredTypes, _definition.RuntimeSettings, reservePiOnWorker);
 
         private Application.Pipeline.IStage<LoadReadRequest, LoadResult> CreateLoad(RestoreRegion region) =>
             LoadOperationPipeline.Create(Lifetime.Tracking, Lifetime.Registry, region, _definition.GameDataVersion, _worldIdentity, _schemas,
@@ -160,9 +164,9 @@ namespace ECSave
         private static bool IsValid(LoadOptions options) =>
             options.FixedTypeRepair is FixedTypeRepairMode.Repair or FixedTypeRepairMode.Fail;
 
-        private SaveResult RejectSave(FailureKind failure)
+        private SerializeResult RejectSave(FailureKind failure)
         {
-            var result = new SaveResult(ResultKind.Failure, failure);
+            var result = new SerializeResult(ResultKind.Failure, failure);
             if (SaveSystemLifetime.IsMainThread) Lifetime.ResultLog.Write(result);
             return result;
         }
@@ -175,9 +179,9 @@ namespace ECSave
         }
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        private async UniTask<SaveResult> RejectSaveAsync(FailureKind failure)
+        private async UniTask<SerializeResult> RejectSaveAsync(FailureKind failure)
 #else
-        private async Awaitable<SaveResult> RejectSaveAsync(FailureKind failure)
+        private async Awaitable<SerializeResult> RejectSaveAsync(FailureKind failure)
 #endif
         {
             await AsyncExecution.MainThreadAsync();

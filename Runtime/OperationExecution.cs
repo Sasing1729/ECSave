@@ -31,10 +31,16 @@ namespace ECSave
             _resultLog = resultLog;
         }
 
-        internal static FailureKind? TryBegin(SaveSystemLifetime lifetime, ExecutionOptions options,
-            out OperationExecution execution, CancellationToken cancellation = default,
-            IBaseStateWaiter baseState = null, IBaseSourceSaveContributor baseSourceSave = null,
-            IBaseSourceLoadContributor baseSourceLoad = null)
+        internal static FailureKind? TryBeginSerialize(SaveSystemLifetime lifetime, ExecutionOptions options,
+            out OperationExecution execution, CancellationToken cancellation = default) =>
+            TryBegin(lifetime, options, out execution, cancellation, serialize: true, provider: null);
+
+        internal static FailureKind? TryBeginDeserialize(SaveSystemLifetime lifetime, ExecutionOptions options,
+            out OperationExecution execution, CancellationToken cancellation = default, IBaseSourceStreamingProvider provider = null) =>
+            TryBegin(lifetime, options, out execution, cancellation, serialize: false, provider: provider);
+
+        private static FailureKind? TryBegin(SaveSystemLifetime lifetime, ExecutionOptions options,
+            out OperationExecution execution, CancellationToken cancellation, bool serialize, IBaseSourceStreamingProvider provider)
         {
             execution = null;
             var failure = lifetime.TryBeginOperation(out var lease);
@@ -44,12 +50,16 @@ namespace ECSave
             try
             {
                 buffers = new BufferScope();
-                if (baseSourceSave == null && lifetime.BaseState != null)
-                    baseSourceSave = new SaveBaseSourceContributor(lifetime.BaseState, lifetime.Registry, lifetime.Tracking,
-                        lifetime.BaseSourceSettings, buffers);
+                var recorder = lifetime.BaseState;
+                var save = serialize && recorder != null
+                    ? new SaveBaseSourceContributor(recorder, lifetime.Registry, lifetime.Tracking, lifetime.BaseSourceSettings, buffers)
+                    : null;
+                var load = !serialize && recorder != null
+                    ? new BaseSourceResolver(recorder, lifetime.BaseSourceSettings, lifetime.Registry, lifetime.Tracking,
+                        provider, lifetime.SetWaitingForBaseState)
+                    : null;
                 var services = new StageServices(lifetime.Registry.View, options, buffers, new DiagnosticsCollector(),
-                    new CancellationGate(cancellation), baseState ?? new NoBaseStateWaiter(),
-                    baseSourceSave ?? new NoBaseSourceSave(), baseSourceLoad ?? new NoBaseSourceLoad());
+                    new CancellationGate(cancellation), load, save);
                 execution = new OperationExecution(lease, services, lifetime.ResultLog);
                 return null;
             }
@@ -61,8 +71,8 @@ namespace ECSave
             }
         }
 
-        internal SaveResult Run<TInput>(IStage<TInput, SaveResult> stage, TInput input,
-            Func<Exception, StageServices, SaveResult> resolveFailure) => Run(stage, input, resolveFailure, _resultLog.Write);
+        internal SerializeResult Run<TInput>(IStage<TInput, SerializeResult> stage, TInput input,
+            Func<Exception, StageServices, SerializeResult> resolveFailure) => Run(stage, input, resolveFailure, _resultLog.Write);
 
         internal LoadResult Run<TInput>(IStage<TInput, LoadResult> stage, TInput input,
             Func<Exception, StageServices, LoadResult> resolveFailure) => Run(stage, input, resolveFailure, _resultLog.Write);
@@ -87,11 +97,11 @@ namespace ECSave
         }
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
-        internal UniTask<SaveResult> RunAsync<TInput>(IStage<TInput, SaveResult> stage, TInput input,
+        internal UniTask<SerializeResult> RunAsync<TInput>(IStage<TInput, SerializeResult> stage, TInput input,
 #else
-        internal Awaitable<SaveResult> RunAsync<TInput>(IStage<TInput, SaveResult> stage, TInput input,
+        internal Awaitable<SerializeResult> RunAsync<TInput>(IStage<TInput, SerializeResult> stage, TInput input,
 #endif
-            Func<Exception, StageServices, SaveResult> resolveFailure) => RunAsync(stage, input, resolveFailure, _resultLog.Write);
+            Func<Exception, StageServices, SerializeResult> resolveFailure) => RunAsync(stage, input, resolveFailure, _resultLog.Write);
 
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
         internal UniTask<LoadResult> RunAsync<TInput>(IStage<TInput, LoadResult> stage, TInput input,
@@ -130,7 +140,10 @@ namespace ECSave
                 awaitable = completion.Awaitable;
             }
 #endif
-            AsyncDriver.DriveToCompletion(stage, input, Services, Complete, Fail);
+            bool releaseOnWorker = offloadBufferRelease && UnityEngine.Application.isPlaying;
+            var schedule = releaseOnWorker && finalize == null
+                ? PipelineSchedule.LoadWithWorkerRelease : PipelineSchedule.Default;
+            AsyncDriver.DriveToCompletion(stage, input, Services, Complete, Fail, schedule);
             return awaitable;
 
             void Complete(TResult result)
@@ -162,10 +175,9 @@ namespace ECSave
             {
                 using (AsyncLifecycleWork.Auto())
                 {
-                    if (offloadBufferRelease && UnityEngine.Application.isPlaying &&
-                        Services.Buffers.HasBuffers && Services.Buffers.CanDisposeOnWorker)
+                    if (releaseOnWorker && Services.Buffers.HasBuffers && Services.Buffers.CanDisposeOnWorker)
                     {
-                        AsyncDriver.CompleteAfterOffload(ReleaseBuffers, Finish);
+                        AsyncDriver.CompleteAfterOffload(ReleaseBuffers, Finish, schedule);
                         return;
                     }
 

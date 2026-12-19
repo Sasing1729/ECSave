@@ -12,6 +12,7 @@ namespace ECSave.Application.Apply
     internal sealed class ValidateRestoredEntitiesStep : IApplyStep
     {
         private readonly PiStateManager _state;
+        private readonly ExistingBindingBatch _bindings;
         private readonly NativeArray<PlanEntry> _entries;
         private readonly NativeArray<SavedEntityRecord>.ReadOnly _savedEntities;
         private readonly NativeArray<byte>.ReadOnly _keepRuntimeIdentity;
@@ -21,9 +22,10 @@ namespace ECSave.Application.Apply
         private bool _started;
 
         internal ValidateRestoredEntitiesStep(PiStateManager state, in ApplyPlan plan, NativeArray<SavedEntityRecord>.ReadOnly savedEntities,
-            bool collectMappings, NativeArray<byte>.ReadOnly keepRuntimeIdentity = default)
+            bool collectMappings, NativeArray<byte>.ReadOnly keepRuntimeIdentity = default, ExistingBindingBatch bindings = null)
         {
             _state = state;
+            _bindings = bindings;
             _entries = plan.Entries;
             _savedEntities = savedEntities;
             _keepRuntimeIdentity = keepRuntimeIdentity;
@@ -38,8 +40,10 @@ namespace ECSave.Application.Apply
 
         public StepResult Apply(ApplyContext context)
         {
+            using var timing = LoadApplyRunner.Verify.Auto();
             if (_started) return Fail(context, -1, "The sync step has already run.");
             _started = true;
+            if (_persistent == null && _bindings?.Matches(context.Manager, _state) == true) return StepResult.Success;
             int count = 0;
             foreach (var entry in _entries)
             {

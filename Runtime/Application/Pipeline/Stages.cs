@@ -30,23 +30,22 @@ namespace ECSave.Application.Pipeline
         private readonly DiagnosticsCollector _diagnostics;
         public IDiagnosticsSink Diagnostics => _diagnostics;
         public readonly CancellationGate Gate;
+        internal bool RequiresFullRestore;
+        internal bool RestrictedRestoreRegion;
         public readonly IBaseStateWaiter BaseStateWaiter;
         public readonly IBaseSourceSaveContributor BaseSourceSave;
-        public readonly IBaseSourceLoadContributor BaseSourceLoad;
 
         public StageServices(in CompiledRegistryView registry, ExecutionOptions options,
             BufferScope buffers, DiagnosticsCollector diagnostics, CancellationGate gate,
-            IBaseStateWaiter baseStateWaiter, IBaseSourceSaveContributor baseSourceSave,
-            IBaseSourceLoadContributor baseSourceLoad)
+            IBaseStateWaiter baseStateWaiter = null, IBaseSourceSaveContributor baseSourceSave = null)
         {
             Registry = registry;
             Options = options;
             Buffers = buffers ?? throw new ArgumentNullException(nameof(buffers));
             _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
             Gate = gate ?? throw new ArgumentNullException(nameof(gate));
-            BaseStateWaiter = baseStateWaiter ?? throw new ArgumentNullException(nameof(baseStateWaiter));
-            BaseSourceSave = baseSourceSave ?? throw new ArgumentNullException(nameof(baseSourceSave));
-            BaseSourceLoad = baseSourceLoad ?? throw new ArgumentNullException(nameof(baseSourceLoad));
+            BaseStateWaiter = baseStateWaiter;
+            BaseSourceSave = baseSourceSave;
         }
 
         internal WarningItem[] GetWarnings() => _diagnostics.GetWarnings();

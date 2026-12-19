@@ -26,6 +26,15 @@ namespace ECSave.Application.Apply
     internal static class LoadApplyRunner
     {
         internal static readonly ProfilerMarker Work = new ProfilerMarker("ECSave.Load.Apply");
+        internal static readonly ProfilerMarker Revalidate = new ProfilerMarker("ECSave.Load.Apply.Revalidate");
+        internal static readonly ProfilerMarker Prepare = new ProfilerMarker("ECSave.Load.Apply.Prepare");
+        internal static readonly ProfilerMarker PrepareGroups = new ProfilerMarker("ECSave.Load.Apply.PrepareGroups");
+        internal static readonly ProfilerMarker PrepareTypes = new ProfilerMarker("ECSave.Load.Apply.PrepareTypes");
+        internal static readonly ProfilerMarker AddTypes = new ProfilerMarker("ECSave.Load.Apply.AddTypes");
+        internal static readonly ProfilerMarker BackupValues = new ProfilerMarker("ECSave.Load.Apply.BackupValues");
+        internal static readonly ProfilerMarker WriteValues = new ProfilerMarker("ECSave.Load.Apply.WriteValues");
+        internal static readonly ProfilerMarker Bind = new ProfilerMarker("ECSave.Load.Apply.Bind");
+        internal static readonly ProfilerMarker Verify = new ProfilerMarker("ECSave.Load.Apply.Verify");
 
         internal static ApplyOutcome Run(EntityManager manager, CancellationGate gate,
             IDiagnosticsSink diagnostics, Func<ApplyContext, RestoreOriginalChunkValuesStep> captureOriginalChunkValues,
@@ -58,16 +67,26 @@ namespace ECSave.Application.Apply
             var plannedDeletion = preparedDeletion ?? new DeleteEntitiesStep(in applyPlan, buffers);
             var outcome = Run(manager, gate, diagnostics, context =>
             {
-                var grouped = prepareGroups == null
-                    ? new ApplyGroupPreparation(captureOriginalChunkValues(context), null) : prepareGroups(context);
-                var types = new LoadTypeSteps(context.Manager, in applyPlan, in typeRegistry, buffers);
-                var removals = new RemovePlannedTypesStep(context.Manager, in applyPlan, in typeRegistry, buffers, getRemovalSharedWriter);
-                var steps = new List<IApplyStep>(afterSharedAndChunkValues.Count + 8) { types.CreateEntities };
-                if (types.NeedsBaseSourceCreation)
-                    steps.Add(baseSourceCreation ?? throw new InvalidOperationException("A1 has no Base Source creation step."));
-                steps.Add(types.AddMissingTypes);
-                steps.Add(removals);
-                if (values != null) steps.Add(new ApplyComponentAndBufferValuesStep(context.Manager, in applyPlan, in typeRegistry, values, buffers));
+                ApplyGroupPreparation grouped;
+                using (PrepareGroups.Auto())
+                    grouped = prepareGroups == null
+                        ? new ApplyGroupPreparation(captureOriginalChunkValues(context), null) : prepareGroups(context);
+                var steps = new List<IApplyStep>(afterSharedAndChunkValues.Count + 8);
+                var valueStep = values == null ? null :
+                    new ApplyComponentAndBufferValuesStep(context.Manager, in applyPlan, in typeRegistry, values, buffers);
+                using (PrepareTypes.Auto())
+                {
+                    if (valueStep?.HasCompleteUpdateBackup != true || !LoadTypeSteps.OnlyRequiresCapturedTypes(in applyPlan, values.Sections))
+                    {
+                        var types = new LoadTypeSteps(context.Manager, in applyPlan, in typeRegistry, buffers);
+                        steps.Add(types.CreateEntities);
+                        if (types.NeedsBaseSourceCreation)
+                            steps.Add(baseSourceCreation ?? throw new InvalidOperationException("A1 has no Base Source creation step."));
+                        steps.Add(types.AddMissingTypes);
+                        steps.Add(new RemovePlannedTypesStep(context.Manager, in applyPlan, in typeRegistry, buffers, getRemovalSharedWriter));
+                    }
+                }
+                if (valueStep != null) steps.Add(valueStep);
                 if (piState != null) steps.Add(piState);
                 if (grouped.Writes != null) steps.Add(grouped.Writes);
                 steps.AddRange(afterSharedAndChunkValues);
@@ -129,7 +148,7 @@ namespace ECSave.Application.Apply
                     var result = validate(context);
                     if (!result.Succeeded) return new ApplyOutcome(ResultKind.Failure, result);
                 }
-                steps = prepare(context);
+                using (Prepare.Auto()) steps = prepare(context);
             }
             catch (Exception error)
             {

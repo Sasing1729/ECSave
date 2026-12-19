@@ -72,9 +72,6 @@ namespace ECSave.EcsGateway.Managed
                 componentHandle, sharedHandle);
         }
 
-        internal static EntityExistsLookup GetEntityExistsLookup(SystemBase system) =>
-            new EntityExistsLookup(system.GetEntityStorageInfoLookup());
-
         internal static EntityTypeHandle GetEntityTypeHandle(SystemBase system) =>
             system.GetEntityTypeHandle();
 

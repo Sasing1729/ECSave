@@ -17,6 +17,10 @@ namespace ECSave.Application.Apply
         private readonly NativeArray<Entity> _ordered;
         private readonly NativeArray<Entity> _scratch;
 
+        private DeleteEntitiesStep(BufferScope buffers) => _ordered = buffers.AllocateArray<Entity>(0);
+
+        internal static DeleteEntitiesStep Empty(BufferScope buffers) => new DeleteEntitiesStep(buffers);
+
         internal DeleteEntitiesStep(in ApplyPlan plan, BufferScope buffers)
         {
             _entries = plan.Entries;

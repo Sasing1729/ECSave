@@ -83,7 +83,7 @@ namespace ECSave.Application.Registry
                 EcsTypes.GetLoadComponentType(current.Kind, descriptor.TypeIndex);
                 if (registration.DoNotTrack || registration.RestoreToExistingSingleton)
                     descriptor.Flags |= TypeFlags.TrackExcluded;
-                if (registration.CollectDestroyedPersistentIds) descriptor.Flags |= TypeFlags.CollectOnDestroy;
+                if (registration.OmitDestroyedEntities) descriptor.Flags |= TypeFlags.CollectOnDestroy;
                 foreach (var field in layout.Fields)
                 {
                     fields.Add(new FieldDescriptor { RuntimeOffset = field.RuntimeOffset, CanonicalOffset = field.CanonicalOffset,

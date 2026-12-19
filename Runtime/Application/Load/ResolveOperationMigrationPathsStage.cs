@@ -46,8 +46,13 @@ namespace ECSave.Application.Load
             IReadOnlyDictionary<(ulong TypeKey, Bytes16 From, Bytes16 To), IStepMigrationScheduler> schedulers = null) =>
             _schedulers = schedulers;
 
-        public IStageRun<ResolvedOperationMigrationPaths> Start(in CheckedLoadSchemas input, StageServices services) =>
-            new ResolvePathsRun(in input, in services.Registry, services.Buffers, _schedulers);
+        internal static readonly Unity.Profiling.ProfilerMarker MainThreadWork = new Unity.Profiling.ProfilerMarker("ECSave.Load.ResolveOperationMigrationPaths");
+
+        public IStageRun<ResolvedOperationMigrationPaths> Start(in CheckedLoadSchemas input, StageServices services)
+        {
+            using var measurement = MainThreadWork.Auto();
+            return new ResolvePathsRun(in input, in services.Registry, services.Buffers, _schedulers);
+        }
 
         private sealed class ResolvePathsRun : IStageRun<ResolvedOperationMigrationPaths>
         {
@@ -71,6 +76,7 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
+                using var measurement = MainThreadWork.Auto();
                 var pathBySection = _buffers.AllocateArray<MigrationPathRange>(_schemas.Sections.Length);
                 var planIndices = _buffers.AllocateList<int>();
                 Dictionary<int, IStepMigrationScheduler> resolvedSteps = null;

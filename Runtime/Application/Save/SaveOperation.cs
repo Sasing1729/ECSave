@@ -12,9 +12,9 @@ using Unity.Profiling;
 
 namespace ECSave.Application.Save
 {
-    internal sealed class SaveOperation : IStage<TrackingCoordinator, SaveResult>
+    internal sealed class SaveOperation : IStage<TrackingCoordinator, SerializeResult>
     {
-        internal static readonly ProfilerMarker FinalizationWork = new ProfilerMarker("ECSave.Save.S9.Result");
+        internal static readonly ProfilerMarker FinalizationWork = new ProfilerMarker("ECSave.Serialize.Result");
         internal static readonly ProfilerMarker EncodePreparationWork = new ProfilerMarker("ECSave.Save.S6S7.Preparation");
         private readonly ushort _gameDataVersion;
         private readonly IReadOnlyList<EntityMatch> _selections;
@@ -22,11 +22,12 @@ namespace ECSave.Application.Save
         private readonly IReadOnlyCollection<Type> _ignoredUnregisteredTypes;
         private readonly SaveRuntimeSettings _settings;
         private readonly IStage<IndexedSaveSnapshot, PreparedSaveBytes> _encode;
-        private readonly WriteSaveDataStage _write;
+        private readonly bool _reservePiOnWorker;
 
         internal SaveOperation(ushort gameDataVersion, byte[] worldIdentity, IReadOnlyList<EntityMatch> selections,
-            IReadOnlyList<IKernelScheduler> schedulers, bool compressionEnabled, ISaveStorage storage,
-            IReadOnlyCollection<Type> ignoredUnregisteredTypes = null, SaveRuntimeSettings? settings = null)
+            IReadOnlyList<IKernelScheduler> schedulers, bool compressionEnabled,
+            IReadOnlyCollection<Type> ignoredUnregisteredTypes = null, SaveRuntimeSettings? settings = null,
+            bool reservePiOnWorker = false)
         {
             _gameDataVersion = gameDataVersion;
             _selections = selections;
@@ -34,25 +35,20 @@ namespace ECSave.Application.Save
             _ignoredUnregisteredTypes = ignoredUnregisteredTypes;
             _settings = settings ?? SaveRuntimeSettings.Default;
             _encode = SaveDataPipeline.Encode(gameDataVersion, worldIdentity, schedulers, compressionEnabled);
-            _write = new WriteSaveDataStage(storage);
+            _reservePiOnWorker = reservePiOnWorker;
         }
 
-        internal SaveResult RunSynchronously(TrackingCoordinator tracking, StageServices services)
+        internal SerializeResult RunSynchronously(TrackingCoordinator tracking, StageServices services)
         {
             try { return SyncDriver.Drive(this, tracking, services); }
             catch (Exception failure) { return ResolveFailure(failure, services); }
         }
 
-        internal SaveResult ResolveFailure(Exception failure, StageServices services)
+        internal SerializeResult ResolveFailure(Exception failure, StageServices services)
         {
             if (failure is OperationCanceledException && services.Gate.IsCancellationRequested)
             {
                 return CollectResult(services, ResultKind.Canceled);
-            }
-            if (failure is SaveStorageWriteException storageFailure)
-            {
-                return CollectFailure(services, FailureKind.StorageFailed, DiagnosticCode.Other,
-                    Describe(storageFailure.InnerException), "S8");
             }
             if (failure is PipelineFailureException pipelineFailure)
             {
@@ -65,16 +61,19 @@ namespace ECSave.Application.Save
 
         private static string Describe(Exception error) => $"{error.GetType().Name}: {error.Message}";
 
-        public IStageRun<SaveResult> Start(in TrackingCoordinator input, StageServices services)
+        public IStageRun<SerializeResult> Start(in TrackingCoordinator input, StageServices services)
         {
             services.Gate.ThrowIfCancellationRequested();
-            return Pipeline.Pipeline.Begin(new SynchronizeSaveTrackingStage(_ignoredUnregisteredTypes, _settings))
-                .Then(new CaptureSaveSnapshotStage(input.World, _selections, _schedulers))
+            var reservation = _reservePiOnWorker ? SavePiReservation.TryCreate(input, services, _settings) : null;
+            var pipeline = Pipeline.Pipeline.Begin(new SynchronizeSaveTrackingStage(_ignoredUnregisteredTypes, _settings))
+                .Then(new CaptureSaveSnapshotStage(input.World, _selections, _schedulers, reservation))
                 .Then(new BuildSaveEntityTableStage())
-                .Then(new CommitSnapshot(this, input)).Start(in input, services);
+                .Then(new SerializeSnapshot(this, input));
+            return reservation == null ? pipeline.Start(in input, services)
+                : new ChainedRun<TrackingCoordinator, TrackingCoordinator, SerializeResult>(reservation, pipeline, services);
         }
 
-        private static SaveResult CollectFailure(StageServices services, FailureKind failure,
+        private static SerializeResult CollectFailure(StageServices services, FailureKind failure,
             DiagnosticCode code, string message, string stage)
         {
             if (code != DiagnosticCode.MissingNotificationPersistentId)
@@ -82,37 +81,38 @@ namespace ECSave.Application.Save
             return CollectResult(services, ResultKind.Failure, failure);
         }
 
-        private static SaveResult CollectResult(StageServices services, ResultKind kind,
-            FailureKind? failure = null, SaveDataInfo? info = null)
+        private static SerializeResult CollectResult(StageServices services, ResultKind kind,
+            FailureKind? failure = null, SaveDataInfo? info = null, byte[] data = null)
         {
             var warnings = services.GetWarnings();
             if (kind == ResultKind.Success && warnings.Length != 0) kind = ResultKind.SuccessWithWarnings;
-            return new SaveResult(kind, failure, warnings, services.GetDiagnostics(), info);
+            return new SerializeResult(kind, failure, warnings, services.GetDiagnostics(), info, data);
         }
 
-        private sealed class CommitSnapshot : IStage<IndexedSaveSnapshot, SaveResult>
+        private sealed class SerializeSnapshot : IStage<IndexedSaveSnapshot, SerializeResult>
         {
             private readonly SaveOperation _operation;
             private readonly TrackingCoordinator _tracking;
 
-            internal CommitSnapshot(SaveOperation operation, TrackingCoordinator tracking)
+            internal SerializeSnapshot(SaveOperation operation, TrackingCoordinator tracking)
             {
                 _operation = operation;
                 _tracking = tracking;
             }
 
-            public IStageRun<SaveResult> Start(in IndexedSaveSnapshot input, StageServices services) =>
+            public IStageRun<SerializeResult> Start(in IndexedSaveSnapshot input, StageServices services) =>
                 new Run(_operation, _tracking, input, services);
         }
 
-        private sealed class Run : IStageRun<SaveResult>
+        private sealed class Run : IStageRun<SerializeResult>
         {
             private readonly SaveOperation _operation;
             private readonly TrackingCoordinator _tracking;
             private readonly IndexedSaveSnapshot _snapshot;
             private readonly StageServices _services;
             private IStageRun<PreparedSaveBytes> _active;
-            private bool _writing;
+            private bool _encodingComplete;
+            private byte[] _data;
             private bool _finished;
 
             internal Run(SaveOperation operation, TrackingCoordinator tracking, IndexedSaveSnapshot snapshot, StageServices services)
@@ -125,35 +125,36 @@ namespace ECSave.Application.Save
             }
 
             public JobHandle PendingJobs => _active.PendingJobs;
-            public Action PendingWork => _active.PendingWork;
-            public SaveResult Output { get; private set; }
+            public Action PendingWork => _encodingComplete ? CopyOutput : _active.PendingWork;
+
+            private void CopyOutput()
+            {
+                _services.Gate.ThrowIfCancellationRequested();
+                _data = _active.Output.Bytes.ToArray();
+                if (!_services.Gate.TryClose()) throw new OperationCanceledException(_services.Gate.Token);
+            }
+            public SerializeResult Output { get; private set; }
 
             public StageWait Poll()
             {
                 if (_finished) return StageWait.None;
 
-                StageWait wait;
-                if (_writing) wait = _active.Poll();
-                else
+                if (!_encodingComplete)
                 {
+                    StageWait wait;
                     using (EncodePreparationWork.Auto()) wait = _active.Poll();
-                }
-                if (wait != StageWait.None) return wait;
-                var bytes = _active.Output;
-                if (!_writing)
-                {
+                    if (wait != StageWait.None) return wait;
                     CheckSnapshotOrder();
-                    _active = _operation._write.Start(in bytes, _services);
-                    _writing = true;
-                    return _active.Poll();
+                    _encodingComplete = true;
+                    return StageWait.Offload;
                 }
-
+                if (_data == null) throw new InvalidOperationException("Serialization output is unavailable.");
                 using var timing = FinalizationWork.Auto();
-                _tracking.PiState.CollectAfterSuccessfulSave(_snapshot.AutoTombstones);
+                var bytes = _active.Output;
                 var info = new SaveDataInfo(bytes.FormatVersion, _operation._gameDataVersion,
                     _snapshot.Table.Exists.Length, _snapshot.LivePiCount, _snapshot.Table.PiCount - _snapshot.LivePiCount,
                     bytes.Bytes.Length, bytes.IsCompressed);
-                Output = CollectResult(_services, ResultKind.Success, info: info);
+                Output = CollectResult(_services, ResultKind.Success, info: info, data: _data);
                 _finished = true;
                 return StageWait.None;
             }

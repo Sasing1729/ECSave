@@ -2,12 +2,15 @@ using System;
 using ECSave.Application.Execution;
 using ECSave.Dod.Store;
 using ECSave.Dod.Validation;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
 namespace ECSave.Application.Load
 {
     /// <summary>Builds the L6 actions from saved rows and the frozen restoration region.</summary>
+    [BurstCompile]
     internal static class LoadEntityPlan
     {
         internal static ApplyPlan CreateFullState(EntityManager manager, PreparedLoad prepared, LoadStartSnapshot snapshot,
@@ -18,18 +21,19 @@ namespace ECSave.Application.Load
             return plan;
         }
 
-        internal static ApplyPlan CreateActions(PreparedLoad prepared, LoadStartSnapshot snapshot, DeletePolicy policy, BufferScope buffers)
+        internal static ApplyPlan CreateActions(PreparedLoad prepared, LoadStartSnapshot snapshot, DeletePolicy policy, BufferScope buffers,
+            UpdateTypeCoverage coverage = null)
         {
             var delta = prepared.Delta;
             var plan = Create(prepared.SavedEntities, in prepared.Mapping, delta?.BaseSlots ?? default, buffers);
-            if (policy != DeletePolicy.Merge)
+            if (policy != DeletePolicy.Merge && !prepared.Mapping.CoversEntireRegion)
                 AppendPolicyDeletions(ref plan, policy, snapshot, snapshot.RegisteredMatches, delta?.ProtectedEntities ?? default, buffers);
-            LoadTypeRequirements.Populate(ref plan, prepared.SavedEntities.Length, prepared.Values.SectionsByType, buffers);
+            LoadTypeRequirements.Populate(ref plan, prepared.SavedEntities.Length, prepared.Values.SectionsByType, buffers, coverage);
             return plan;
         }
 
         internal static void PlanTypeRemovals(EntityManager manager, PreparedLoad prepared, DeletePolicy policy,
-            in CompiledRegistryView registry, BufferScope buffers, ref ApplyPlan plan)
+            in CompiledRegistryView registry, BufferScope buffers, ref ApplyPlan plan, UpdateTypeCoverage coverage = null)
         {
             var delta = prepared.Delta;
             if (policy == DeletePolicy.Merge && delta == null) return;
@@ -45,28 +49,53 @@ namespace ECSave.Application.Load
             {
                 int offset = filterOffsets[typeIndex];
                 return offset != 0 && (data.Bytes[offset + (entityIndex >> 3)] & (1 << (entityIndex & 7))) != 0;
-            }, delta?.PrefabHasType, buffers);
+            }, delta?.PrefabHasType, buffers, delta == null ? coverage : null);
         }
 
-        internal static ApplyPlan Create(NativeArray<SavedEntityRecord>.ReadOnly saved, in MappingTable mapping,
+        internal static unsafe ApplyPlan Create(NativeArray<SavedEntityRecord>.ReadOnly saved, in MappingTable mapping,
             NativeArray<int>.ReadOnly baseSlots, BufferScope buffers)
         {
             if (!mapping.State.IsCreated || !mapping.RuntimeEntityOf.IsCreated || mapping.State.Length != saved.Length ||
                 mapping.RuntimeEntityOf.Length != saved.Length || (baseSlots.IsCreated && baseSlots.Length != saved.Length))
                 throw new ArgumentException("The mapping and base slot table must match the saved entity rows.", nameof(mapping));
 
-            var entries = buffers.AllocateArray<PlanEntry>(saved.Length);
-            for (int i = 0; i < entries.Length; i++)
+            var entries = buffers.AllocateArray<PlanEntry>(saved.Length, NativeArrayOptions.UninitializedMemory);
+            if (saved.Length != 0)
             {
-                var target = mapping.RuntimeEntityOf[i];
+                var result = BuildEntries((SavedEntityRecord*)saved.GetUnsafeReadOnlyPtr(),
+                    (MappingState*)mapping.State.GetUnsafeReadOnlyPtr(), (Entity*)mapping.RuntimeEntityOf.GetUnsafeReadOnlyPtr(),
+                    baseSlots.IsCreated ? (int*)baseSlots.GetUnsafeReadOnlyPtr() : null,
+                    (PlanEntry*)entries.GetUnsafePtr(), entries.Length);
+                switch (result)
+                {
+                    case EntryError.MissingTarget:
+                        throw new ArgumentException("A mapped row requires a runtime entity.", nameof(mapping));
+                    case EntryError.InvalidState:
+                        throw new ArgumentException("The mapping state is invalid.", nameof(mapping));
+                    case EntryError.MissingBaseSlot:
+                        throw new ArgumentException("A Delta action requires a resolved base slot.", nameof(baseSlots));
+                }
+            }
+            return new ApplyPlan { Entries = entries };
+        }
+
+        private enum EntryError { None, MissingTarget, InvalidState, MissingBaseSlot }
+
+        [BurstCompile]
+        private static unsafe EntryError BuildEntries(SavedEntityRecord* saved, MappingState* states,
+            Entity* targets, int* baseSlots, PlanEntry* entries, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var target = targets[i];
                 var entry = new PlanEntry { EntityIndex = i, BaseSlot = -1 };
-                switch (mapping.State[i])
+                switch (states[i])
                 {
                     case MappingState.None:
                         if (saved[i].Exists != 0) entry.Action = PlanAction.Create;
                         break;
                     case MappingState.Mapped:
-                        if (target == Entity.Null) throw new ArgumentException("A mapped row requires a runtime entity.", nameof(mapping));
+                        if (target == Entity.Null) return EntryError.MissingTarget;
                         entry.Target = target;
                         entry.Action = saved[i].Exists != 0 ? PlanAction.Update : PlanAction.Delete;
                         break;
@@ -75,17 +104,16 @@ namespace ECSave.Application.Load
                         entry.Target = target;
                         break;
                     default:
-                        throw new ArgumentException("The mapping state is invalid.", nameof(mapping));
+                        return EntryError.InvalidState;
                 }
                 if (entry.Action != PlanAction.Skip && saved[i].StateMarker != 0)
                 {
-                    if (!baseSlots.IsCreated || baseSlots[i] < 0)
-                        throw new ArgumentException("A Delta action requires a resolved base slot.", nameof(baseSlots));
+                    if (baseSlots == null || baseSlots[i] < 0) return EntryError.MissingBaseSlot;
                     entry.BaseSlot = baseSlots[i];
                 }
                 entries[i] = entry;
             }
-            return new ApplyPlan { Entries = entries };
+            return EntryError.None;
         }
 
         internal static void AppendPolicyDeletions(ref ApplyPlan plan, DeletePolicy policy,

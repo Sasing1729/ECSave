@@ -11,7 +11,4 @@ namespace ECSave.EcsGateway.Unmanaged
         public int Slot;
         public uint Generation;
     }
-
-    /// <summary>Marks that Base Source state has been recorded for this Entity.</summary>
-    internal struct ECSaveBaseRecorded : IComponentData { }
 }

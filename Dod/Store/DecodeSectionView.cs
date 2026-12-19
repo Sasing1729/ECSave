@@ -25,6 +25,12 @@ namespace ECSave.Dod.Store
             byte* bytes = (byte*)NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(Bytes);
             int low = 0;
             int high = (int)Section.Count - 1;
+            if (entityIndex >= 0 && entityIndex <= high &&
+                CanonicalFormat.ReadU32(bytes + Section.EntityIndicesOffset + (long)entityIndex * sizeof(uint)) == (uint)entityIndex)
+            {
+                row = entityIndex;
+                return true;
+            }
             while (low <= high)
             {
                 int middle = low + ((high - low) >> 1);
@@ -38,6 +44,18 @@ namespace ECSave.Dod.Store
                 else high = middle - 1;
             }
             return false;
+        }
+
+        internal bool CoversEveryEntityInOrder(int entityCount)
+        {
+            if (Section.Kind != (ushort)SectionKind.Component && Section.Kind != (ushort)SectionKind.Buffer &&
+                Section.Kind != (ushort)SectionKind.SharedComponent) return false;
+            if (Section.Count != entityCount ||
+                !IsByteRangeValid(Section.EntityIndicesOffset, Section.Count, sizeof(uint))) return false;
+            byte* indices = (byte*)Bytes.GetUnsafeReadOnlyPtr() + Section.EntityIndicesOffset;
+            for (int i = 0; i < entityCount; i++)
+                if (CanonicalFormat.ReadU32(indices + (long)i * sizeof(uint)) != (uint)i) return false;
+            return true;
         }
 
         /// <summary>Counts or emits one required registry type per selected entity in this section.</summary>

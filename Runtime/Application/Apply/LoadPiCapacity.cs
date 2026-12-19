@@ -22,7 +22,7 @@ namespace ECSave.Application.Apply
 
         internal static StepResult Prepare(PiStateManager state, int insertions, int updates, int releases,
             int warnAt, int limit, BufferScope buffers, IDiagnosticsSink diagnostics,
-            out NativeArray<PiStateUndoRecord> undoRecords)
+            out NativeArray<PiStateUndoRecord> undoRecords, NativeArray<PiStateUndoRecord> preparedUndo = default)
         {
             undoRecords = default;
             int current = state.Count;
@@ -32,6 +32,8 @@ namespace ECSave.Application.Apply
             long peak = (long)current + insertions;
             long projected = peak - releases;
             long undoCount = (long)insertions + updates + releases;
+            if (preparedUndo.IsCreated && preparedUndo.Length != undoCount)
+                throw new ArgumentException("The undo allocation does not match the PI plan.", nameof(preparedUndo));
             try
             {
                 bool reserved;
@@ -39,8 +41,10 @@ namespace ECSave.Application.Apply
                     reserved = undoCount <= int.MaxValue && state.TryReserveForLoad(insertions, releases);
                 if (!reserved)
                     return CannotReserve(diagnostics, peak, undoCount);
-                using (UndoAllocationWork.Auto())
-                    undoRecords = buffers.AllocateArray<PiStateUndoRecord>((int)undoCount);
+                if (preparedUndo.IsCreated) undoRecords = preparedUndo;
+                else
+                    using (UndoAllocationWork.Auto())
+                        undoRecords = buffers.AllocateArray<PiStateUndoRecord>((int)undoCount);
             }
             catch (OutOfMemoryException)
             {

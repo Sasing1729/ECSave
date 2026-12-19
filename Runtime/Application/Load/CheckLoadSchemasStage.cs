@@ -38,8 +38,13 @@ namespace ECSave.Application.Load
             _history = history ?? LockSchemaLayouts.Generated;
         }
 
-        public IStageRun<CheckedLoadSchemas> Start(in SaveDataView input, StageServices services) =>
-            new Run(this, in input, services);
+        internal static readonly Unity.Profiling.ProfilerMarker MainThreadWork = new Unity.Profiling.ProfilerMarker("ECSave.Load.CheckLoadSchemas");
+
+        public IStageRun<CheckedLoadSchemas> Start(in SaveDataView input, StageServices services)
+        {
+            using var measurement = MainThreadWork.Auto();
+            return new Run(this, in input, services);
+        }
 
         private sealed class Run : IStageRun<CheckedLoadSchemas>
         {
@@ -60,17 +65,18 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
+                using var measurement = MainThreadWork.Auto();
                 LoadHeaderValidation.RequireCompatible(in _data, _stage._gameDataVersion, _stage._worldIdentityUtf8);
-                bool baseSourceEnabled = _services.BaseSourceLoad.IsEnabled || _services.BaseStateWaiter is IBaseStateScopeCheck;
+                var scope = _services.BaseStateWaiter as IBaseStateScopeCheck;
                 IBaseStateApplyCheck applyCheck = null;
-                if (baseSourceEnabled && _services.BaseStateWaiter is IBaseStateScopeCheck scope)
+                if (scope != null)
                 {
                     var wait = scope.Check(in _data, _services, out applyCheck);
                     if (wait != StageWait.None) return wait;
                 }
                 var sections = _services.Buffers.AllocateArray<LoadSchemaStatus>(_data.Sections.Length, NativeArrayOptions.UninitializedMemory);
                 for (int i = 0; i < sections.Length; i++)
-                    sections[i] = CheckSection(in _data, _data.Sections[i], in _services.Registry, _stage._history, baseSourceEnabled);
+                    sections[i] = CheckSection(in _data, _data.Sections[i], in _services.Registry, _stage._history, scope != null);
                 Output = new CheckedLoadSchemas(in _data, sections.AsReadOnly(), applyCheck);
                 return StageWait.None;
             }
@@ -80,7 +86,7 @@ namespace ECSave.Application.Load
             LockSchemaLayouts history, bool baseSourceEnabled)
         {
             var kind = (SectionKind)section.Kind;
-            if (kind is SectionKind.EntityTable or SectionKind.SingletonBindings) return LoadSchemaStatus.Metadata;
+            if (kind is SectionKind.EntityTable or SectionKind.SingletonBindings or SectionKind.RestoreRequirements) return LoadSchemaStatus.Metadata;
             if (kind == SectionKind.BaseSource)
             {
                 if (!baseSourceEnabled) throw new PipelineFailureException(StoredErrorCode.FeatureMismatch);

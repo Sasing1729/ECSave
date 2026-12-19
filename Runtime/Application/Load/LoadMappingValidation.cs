@@ -113,7 +113,7 @@ namespace ECSave.Application.Load
 
         internal sealed class AutomaticMapping
         {
-            private const int MaximumRowsPerBatch = 2_048;
+            internal const int MaximumRowsPerBatch = 2_048;
             private static readonly long BatchBudgetTicks = Math.Max(1, Stopwatch.Frequency * 3 / 4_000);
             private readonly EntityManager _manager;
             private readonly PiStateManager _state;
@@ -215,7 +215,7 @@ namespace ECSave.Application.Load
                     if (TryGetLiveBinding(_manager, _state, id, tracking, out var live))
                     {
                         if (id.Kind == StoredPersistentIdKind.AutoAssigned && !_start.MatchesAutoBinding(in live))
-                            return Fail(_diagnostics, id, "The automatic PI binding changed after Load started.");
+                            return ChangedAutomaticBinding(_diagnostics, id);
                         persistentTarget = live.Entity;
                     }
                     else if (tracking != null && tracking.TryGetDerived(id, out var projected))
@@ -252,7 +252,7 @@ namespace ECSave.Application.Load
                     var binding = resolvedBinding.GetValueOrDefault();
                     bool live = resolvedBinding.HasValue ? binding.Id.IsValid : TryGetLiveBinding(_manager, _state, row.Id, tracking, out binding);
                     if (live ? !_start.MatchesAutoBinding(in binding) || binding.Entity != entity : entity != Entity.Null)
-                        return Fail(_diagnostics, row.Id, "The automatic PI binding changed after Load started.");
+                        return ChangedAutomaticBinding(_diagnostics, row.Id);
                 }
                 if (entity == Entity.Null)
                 {
@@ -291,11 +291,17 @@ namespace ECSave.Application.Load
             internal void PublishWarnings()
             {
                 foreach (int index in _outOfRegion)
-                    _diagnostics.AddWarning(new WarningItem(WarningCode.OutOfRegionMapping, WarningSeverity.RecommendedFix,
-                        $"The mapping to {_targets[index]} is outside the restoration region.", Describe(_saved[index].Id),
-                        "Review the restoration region."));
+                    WarnOutsideRegion(_diagnostics, _targets[index], _saved[index].Id);
             }
         }
+
+        internal static StepResult ChangedAutomaticBinding(IDiagnosticsSink diagnostics, StoredPersistentId id) =>
+            Fail(diagnostics, id, "The automatic PI binding changed after Load started.");
+
+        internal static void WarnOutsideRegion(IDiagnosticsSink diagnostics, Entity target, StoredPersistentId id) =>
+            diagnostics.AddWarning(new WarningItem(WarningCode.OutOfRegionMapping, WarningSeverity.RecommendedFix,
+                $"The mapping to {target} is outside the restoration region.", Describe(id),
+                "Review the restoration region."));
 
         private static bool TryGetLiveBinding(EntityManager manager, PiStateManager state, StoredPersistentId id,
             LoadTrackingProjection tracking, out PiStateRecord binding)

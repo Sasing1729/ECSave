@@ -5,6 +5,7 @@ using ECSave.Application.Diagnostics;
 using ECSave.Application.Execution;
 using ECSave.Application.Tracking;
 using ECSave.Dod.Store;
+using ECSave.Dod.Validation;
 using ECSave.EcsGateway.Managed;
 using ECSave.EcsGateway.Unmanaged;
 using Unity.Collections;
@@ -28,14 +29,52 @@ namespace ECSave.Application.Apply
         }
     }
 
+    internal sealed class PlannedPiChanges : IReadOnlyList<LoadPiChange>
+    {
+        private readonly NativeArray<SavedEntityRecord>.ReadOnly _updates;
+        private readonly NativeArray<LoadPiChange>.ReadOnly _changes;
+
+        internal PlannedPiChanges(NativeArray<SavedEntityRecord>.ReadOnly updates) => _updates = updates;
+        internal PlannedPiChanges(NativeArray<LoadPiChange>.ReadOnly changes) => _changes = changes;
+
+        public int Count => _updates.IsCreated ? _updates.Length : _changes.Length;
+        public LoadPiChange this[int index] => _updates.IsCreated
+            ? new LoadPiChange(_updates[index].Id, LoadPiAction.Bind, index)
+            : _changes[index];
+
+        internal NativeArray<SavedEntityRecord>.ReadOnly UpdateRows => _updates;
+
+        public IEnumerator<LoadPiChange> GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return this[i];
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     /// <summary>A5 executes a validated PI plan using one L6 reservation for all changes.</summary>
     internal sealed class ApplyPiStateAndTrackingMarkersStep : IApplyStep
     {
-        private struct MarkerUndo
+        internal struct MarkerUndo
         {
             internal Entity Entity;
             internal bool HadAlive, HadTracked;
             internal ECSaveTracked Tracked;
+        }
+
+        internal readonly struct UndoBuffers
+        {
+            internal readonly NativeArray<PiStateUndoRecord> Records;
+            internal readonly NativeArray<MarkerUndo> Markers;
+
+            internal UndoBuffers(BufferScope buffers, int changeCount)
+            {
+                using (LoadPiCapacity.UndoAllocationWork.Auto())
+                {
+                    Records = buffers.AllocateArray<PiStateUndoRecord>(changeCount, NativeArrayOptions.UninitializedMemory);
+                    Markers = buffers.AllocateArray<MarkerUndo>(changeCount, NativeArrayOptions.UninitializedMemory);
+                }
+            }
         }
 
         private readonly PiStateManager _state;
@@ -47,6 +86,7 @@ namespace ECSave.Application.Apply
         private readonly ReplaceProviderPiStep _replace;
         private readonly LoadTrackingProjection _tracking;
         private readonly AutoPiBindings _automaticMappingStart;
+        private readonly ExistingBindingBatch _bindings;
         private readonly IReadOnlyDictionary<StoredPersistentId, PiStateRecord> _expected;
         private int _started;
         private bool _replacementStarted;
@@ -54,7 +94,7 @@ namespace ECSave.Application.Apply
         private ApplyPiStateAndTrackingMarkersStep(PiStateManager state, NativeArray<PlanEntry> entries, IReadOnlyList<LoadPiChange> changes,
             NativeArray<PiStateUndoRecord> undo, NativeArray<MarkerUndo> markers, ReplaceProviderPiStep replace,
             LoadTrackingProjection tracking, IReadOnlyDictionary<StoredPersistentId, PiStateRecord> expected,
-            AutoPiBindings automaticMappingStart, in CompiledRegistryView registry)
+            AutoPiBindings automaticMappingStart, in CompiledRegistryView registry, ExistingBindingBatch bindings)
         {
             _state = state;
             _registry = registry;
@@ -66,23 +106,26 @@ namespace ECSave.Application.Apply
             _tracking = tracking;
             _expected = expected;
             _automaticMappingStart = automaticMappingStart;
+            _bindings = bindings;
         }
 
         internal static StepResult Prepare(PiStateManager state, in ApplyPlan plan, IReadOnlyList<LoadPiChange> changes,
             IReadOnlyList<ProviderPiReplacement> replacements, int warnAt, int limit, BufferScope buffers,
             IDiagnosticsSink diagnostics, in CompiledRegistryView registry, out ApplyPiStateAndTrackingMarkersStep step, LoadTrackingProjection tracking = null,
-            AutoPiBindings automaticMappingStart = null, PiExpectations? captured = null)
+            AutoPiBindings automaticMappingStart = null, PiExpectations? captured = null, UndoBuffers preparedUndo = default,
+            ExistingBindingBatch bindings = null)
         {
             step = null;
             var preparation = captured ?? CollectExpectations(changes, replacements, state.TryGet);
             var result = LoadPiCapacity.Prepare(state, preparation.Insertions, preparation.Updates, preparation.Releases,
-                warnAt, limit, buffers, diagnostics, out var undo);
+                warnAt, limit, buffers, diagnostics, out var undo, preparedUndo.Records);
             if (!result.Succeeded) return result;
-            NativeArray<MarkerUndo> markers;
+            var markers = preparedUndo.Markers;
             try
             {
-                using (LoadPiCapacity.UndoAllocationWork.Auto())
-                    markers = buffers.AllocateArray<MarkerUndo>(changes.Count);
+                if (!markers.IsCreated)
+                    using (LoadPiCapacity.UndoAllocationWork.Auto())
+                        markers = buffers.AllocateArray<MarkerUndo>(changes.Count);
             }
             catch (OutOfMemoryException)
             {
@@ -93,7 +136,7 @@ namespace ECSave.Application.Apply
             var replacementUndo = undo.GetSubArray(changes.Count, undo.Length - changes.Count);
             step = new ApplyPiStateAndTrackingMarkersStep(state, plan.Entries, changes, undo.GetSubArray(0, changes.Count), markers,
                 new ReplaceProviderPiStep(state, replacements, replacementUndo, tracking), tracking, preparation.Expected, automaticMappingStart,
-                in registry);
+                in registry, bindings);
             return StepResult.Success;
         }
 
@@ -159,6 +202,8 @@ namespace ECSave.Application.Apply
 
         internal StepResult ValidateBeforeApply(ApplyContext context)
         {
+            using var timing = LoadApplyRunner.Revalidate.Auto();
+            if (_bindings?.Matches(context.Manager, _state) == true) return StepResult.Success;
             foreach (var pair in _expected)
             {
                 _state.TryGet(pair.Key, out var current);
@@ -216,10 +261,14 @@ namespace ECSave.Application.Apply
 
         public StepResult Apply(ApplyContext context)
         {
+            using var timing = LoadApplyRunner.Bind.Auto();
+            if (_bindings?.Matches(context.Manager, _state) == true) return StepResult.Success;
             for (int i = 0; i < _changes.Count; i++)
             {
                 var change = _changes[i];
                 _state.TryGet(change.Id, out var original);
+                _undo[i] = default;
+                _markers[i] = default;
                 _started = i + 1;
                 switch (change.Action)
                 {
@@ -253,7 +302,8 @@ namespace ECSave.Application.Apply
                 throw new InvalidOperationException("The target already has a different tracking marker.");
             bool hadAlive = EcsStructural.HasAliveMarker(context.Manager, entity);
             bool observedDestruction = _tracking?.MatchesObservedDestruction(in original) == true;
-            bool collectOnDestroy = change.Id.Kind == StoredPersistentIdKind.AutoAssigned && (!original.Exists || observedDestruction) &&
+            bool collectOnDestroy = original.Id.IsValid && change.Id.Kind == StoredPersistentIdKind.AutoAssigned &&
+                (!original.Exists || observedDestruction) &&
                 TrackingCollectionPolicy.ShouldCollect(context.Manager, entity, in _registry);
             if (observedDestruction)
             {

@@ -50,6 +50,7 @@ namespace ECSave
         IFilteredTypeRegistration<T> WithNone<T1, T2, T3>() where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged;
         IFilteredTypeRegistration<T> WithNone<T1, T2, T3, T4>() where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged;
         IFilteredTypeRegistration<T> DoNotTrack();
+        IFilteredTypeRegistration<T> OmitDestroyedEntities();
         IFilteredTypeRegistration<T> CollectDestroyedPersistentIds();
     }
 

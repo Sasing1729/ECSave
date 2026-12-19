@@ -41,7 +41,7 @@ namespace ECSave.Editor
                 var a = left.Registrations[i];
                 var b = right.Registrations[i];
                 if (a.Type != b.Type || a.Kind != b.Kind || a.DoNotTrack != b.DoNotTrack ||
-                    a.CollectDestroyedPersistentIds != b.CollectDestroyedPersistentIds ||
+                    a.OmitDestroyedEntities != b.OmitDestroyedEntities ||
                     !SameMatch(a.Match, b.Match) || !SameSchema(a.Schema, b.Schema))
                     return false;
             }

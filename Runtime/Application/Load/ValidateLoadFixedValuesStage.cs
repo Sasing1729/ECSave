@@ -19,8 +19,13 @@ namespace ECSave.Application.Load
         internal ValidateLoadFixedValuesStage(IReadOnlyList<IKernelScheduler> schedulersByType) =>
             _schedulersByType = schedulersByType ?? throw new ArgumentNullException(nameof(schedulersByType));
 
-        public IStageRun<LoadDecodeSections> Start(in LoadDecodeSections input, StageServices services) =>
-            new ValidateSectionsRun(input, services, _schedulersByType);
+        internal static readonly Unity.Profiling.ProfilerMarker MainThreadWork = new Unity.Profiling.ProfilerMarker("ECSave.Load.ValidateLoadFixedValues");
+
+        public IStageRun<LoadDecodeSections> Start(in LoadDecodeSections input, StageServices services)
+        {
+            using var measurement = MainThreadWork.Auto();
+            return new ValidateSectionsRun(input, services, _schedulersByType);
+        }
 
         private unsafe sealed class ValidateSectionsRun : IStageRun<LoadDecodeSections>
         {
@@ -45,6 +50,7 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
+                using var measurement = MainThreadWork.Auto();
                 if (_scheduled)
                 {
                     ReportValidation();

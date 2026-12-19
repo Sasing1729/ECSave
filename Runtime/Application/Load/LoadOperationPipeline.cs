@@ -13,6 +13,8 @@ namespace ECSave.Application.Load
     internal static class LoadOperationPipeline
     {
         internal static readonly ProfilerMarker StartWork = new ProfilerMarker("ECSave.Load.L0.Start");
+        internal static readonly ProfilerMarker ResultWork = new ProfilerMarker("ECSave.Load.Result");
+        internal static readonly ProfilerMarker TrackingWork = new ProfilerMarker("ECSave.Load.L0.Tracking");
 
         internal static IStage<LoadReadRequest, LoadResult> Create(TrackingCoordinator tracking, CompiledRegistry registry, RestoreRegion region,
             ushort gameDataVersion, byte[] worldIdentityUtf8, LockSchemaLayouts history,
@@ -38,13 +40,7 @@ namespace ECSave.Application.Load
             FailureKind failure;
             var code = DiagnosticCode.Other;
             string stage = "Load validation";
-            if (error is SaveStorageReadException storage)
-            {
-                failure = FailureKind.StorageFailed;
-                stage = "L1";
-                error = storage.InnerException;
-            }
-            else if (error is PipelineFailureException pipeline)
+            if (error is PipelineFailureException pipeline)
                 ErrorCodeMapper.Map(pipeline.ErrorCode, applying: false, out failure, out code);
             else failure = FailureKind.ValidationFailed;
 
@@ -94,31 +90,34 @@ namespace ECSave.Application.Load
             {
                 using var timing = StartWork.Auto();
                 services.Gate.ThrowIfCancellationRequested();
+                services.RestrictedRestoreRegion = _region.DeletePolicy != DeletePolicy.FullRestore || !_region.Match.IsEmpty;
                 World world = _tracking.World;
                 var manager = EcsWorld.GetEntityManager(world);
-                var tracking = _tracking.CaptureLoadProjection();
+                LoadTrackingProjection tracking;
+                using (TrackingWork.Auto())
+                    tracking = _tracking.CaptureLoadProjection();
                 var snapshot = LoadStartSnapshot.Capture(manager, _tracking.PiState, services.Buffers,
-                    in _region, in services.Registry, tracking);
+                    in _region, in services.Registry, tracking, _tracking.TrackedMappingTargets);
                 var schedulers = _registry.Schedulers;
                 var preparation = LoadPreparationPipeline.Create(_gameDataVersion, _worldIdentityUtf8, _history,
                     schedulers, manager, _tracking.PiState, snapshot, _provider, _registry.MigrationSchedulers,
                     _delta?.Invoke(services, manager), _migrationScope);
                 var apply = new ApplyPreparedLoadStage(manager, _tracking.PiState, snapshot,
                     _region.DeletePolicy, _warnAt, _limit, schedulers);
-                return new WorldBoundLoad(world, Create(preparation, apply).Start(in input, services), services);
+                return new WorldBoundLoad(_tracking, Create(preparation, apply).Start(in input, services), services);
             }
         }
 
         private sealed class WorldBoundLoad : IStageRun<LoadResult>
         {
-            private readonly World _world;
+            private readonly TrackingCoordinator _tracking;
             private readonly IStageRun<LoadResult> _run;
             private readonly StageServices _services;
             private bool _worldLost;
 
-            internal WorldBoundLoad(World world, IStageRun<LoadResult> run, StageServices services)
+            internal WorldBoundLoad(TrackingCoordinator tracking, IStageRun<LoadResult> run, StageServices services)
             {
-                _world = world;
+                _tracking = tracking;
                 _run = run;
                 _services = services;
             }
@@ -131,7 +130,13 @@ namespace ECSave.Application.Load
 
             public StageWait Poll()
             {
-                if (EcsWorld.IsCreated(_world)) return _run.Poll();
+                if (EcsWorld.IsCreated(_tracking.World))
+                {
+                    var wait = _run.Poll();
+                    if (wait == StageWait.None && _services.RequiresFullRestore && _run.Output.IsSuccess)
+                        _tracking.RequireFullRestore();
+                    return wait;
+                }
                 _worldLost = true;
                 _services.Diagnostics.AddDiagnostic(new DiagnosticItem(DiagnosticCode.Other,
                     "The World was disposed before Load could apply the data.", null, DiagnosticTarget.ForSection("World")));
@@ -143,6 +148,7 @@ namespace ECSave.Application.Load
         {
             public IStageRun<LoadResult> Start(in AppliedLoad input, StageServices services)
             {
+                using var timing = ResultWork.Auto();
                 var warnings = services.GetWarnings();
                 var kind = input.Outcome.Kind;
                 if (kind == ResultKind.Success && warnings.Length != 0)

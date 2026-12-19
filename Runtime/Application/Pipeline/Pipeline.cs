@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 
 namespace ECSave.Application.Pipeline
 {
@@ -69,6 +70,8 @@ namespace ECSave.Application.Pipeline
                     TMid middle = _firstRun.Output;
                     _secondRun = _secondStage.Start(middle, _services) ??
                         throw new InvalidOperationException("A pipeline stage returned a null run.");
+                    if (AsyncDriver.FrameDeadlineTicks != 0 && Stopwatch.GetTimestamp() >= AsyncDriver.FrameDeadlineTicks)
+                        return StageWait.NextFrame;
                     continue;
                 }
                 return _secondRun.Poll();

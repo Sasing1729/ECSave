@@ -1,19 +1,27 @@
 using System;
+using System.Threading;
 using ECSave.Application.Execution;
 using ECSave.Codec;
 using ECSave.Dod.Jobs;
 using ECSave.Dod.Store;
 using Unity.Collections;
-using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 using Unity.Jobs;
+using Unity.Profiling;
 
 namespace ECSave.Application.Tracking
 {
     /// <summary>Owns the PI store and is its sole main-thread writer.</summary>
     internal sealed class PiStateManager : IDisposable
     {
+        private static long _nextStoreId;
+        private readonly long _storeId = Interlocked.Increment(ref _nextStoreId);
+        private ulong _mutationVersion = 1;
         private PiStore _store;
+        private readonly LoadRegionStorage _loadRegion = new LoadRegionStorage();
+        internal NativeArray<Entity> AcquireLoadRegion(BufferScope operation, int length) => _loadRegion.Acquire(operation, length);
+
+        private readonly LoadStartColumns _loadStartColumns = new LoadStartColumns();
         private PiAllocator<Xxh3PiHasher> _allocator;
         internal PiAllocator<Xxh3PiHasher> AllocatorState { get => _allocator; set => _allocator = value; }
 
@@ -36,18 +44,55 @@ namespace ECSave.Application.Tracking
 
         internal PiSlotSnapshot CaptureSlots(BufferScope buffers)
         {
-            RequireStore();
-            return new PiSlotSnapshot(CaptureColumn(_store.Key, buffers), CaptureColumn(_store.Entity, buffers),
-                CaptureColumn(_store.Generation, buffers), CaptureColumn(_store.Flags, buffers));
+            var snapshot = CaptureSlots(buffers, out var pending);
+            pending.Complete();
+            return snapshot;
         }
 
-        private static unsafe NativeArray<T>.ReadOnly CaptureColumn<T>(UnsafeList<T> source, BufferScope buffers) where T : unmanaged
+        internal static readonly ProfilerMarker SlotAllocationWork = new ProfilerMarker("ECSave.Load.L0.AllocateColumns");
+        internal static readonly ProfilerMarker SlotScheduleWork = new ProfilerMarker("ECSave.Load.L0.ScheduleCopy");
+        internal static readonly ProfilerMarker SlotReuseWork = new ProfilerMarker("ECSave.Load.L0.ReuseColumns");
+        internal const int ParallelCopyThreshold = 16_384;
+
+        internal PiSlotSnapshot CaptureSlots(BufferScope buffers, out JobHandle pending)
         {
-            var copy = buffers.AllocateArray<T>(source.Length, NativeArrayOptions.UninitializedMemory);
-            if (source.Length != 0)
-                UnsafeUtility.MemCpy(copy.GetUnsafePtr(), source.Ptr, (long)source.Length * sizeof(T));
-            return copy.AsReadOnly();
+            RequireStore();
+            return CopySlots(LoadStartColumns.Allocate(buffers, _store.SlotCount), out pending);
         }
+
+        internal PiSlotSnapshot CaptureLoadStart(BufferScope buffers, out JobHandle pending)
+        {
+            RequireStore();
+            var copy = _loadStartColumns.Acquire(buffers, _store.SlotCount);
+            using (SlotScheduleWork.Auto()) return CopySlots(copy, out pending);
+        }
+
+        private PiSlotSnapshot CopySlots(CopyPiSlotColumnsJob copy, out JobHandle pending)
+        {
+            copy.Slots = ReadSlots();
+            int length = copy.Keys.Length;
+            var snapshot = new PiSlotSnapshot(copy.Keys.AsReadOnly(), copy.Entities.AsReadOnly(),
+                copy.Generations.AsReadOnly(), copy.Flags.AsReadOnly(), _store.Count, _storeId, _mutationVersion);
+            pending = default;
+            if (length >= ParallelCopyThreshold) pending = copy.ScheduleBatch(length, 2048);
+            else copy.Execute(0, length);
+            return snapshot;
+        }
+
+        internal bool MatchesSnapshot(in PiSlotSnapshot snapshot)
+        {
+            RequireStore();
+            if (snapshot.MatchesStoreVersion(_storeId, _mutationVersion)) return true;
+            return snapshot.MatchesColumns(ReadSlots(), _store.Count);
+        }
+
+        private PiStateSlots ReadSlots() => new PiStateSlots
+        {
+            Keys = _store.Key,
+            Entities = _store.Entity,
+            Generations = _store.Generation,
+            Flags = _store.Flags
+        };
 
         internal bool TryRegisterAuto(EntityManager manager, Entity entity, in CompiledRegistryView registry,
             out PiStateRecord state) => TryRegisterAuto(entity, TrackingCollectionPolicy.ShouldCollect(manager, entity, in registry), out state);
@@ -83,11 +128,12 @@ namespace ECSave.Application.Tracking
                     return true;
                 }
 
-                _store.Entity[slot] = entity;
-                _store.Flags[slot] = flags;
-                _store.Generation[slot] = unchecked(original.Generation + 1);
+                if ((original.Flags & PiFlags.CollectOnDestroy) == 0)
+                    flags = (byte)(flags & ~PiFlags.CollectOnDestroy);
+                if (!_store.TryRebindDestroyed(slot, entity, flags)) return false;
             }
             else if (!_store.TryAdd(in id, entity, flags, out slot)) return false;
+            _mutationVersion++;
             state = ReadSlot(slot);
             return true;
         }
@@ -120,25 +166,38 @@ namespace ECSave.Application.Tracking
         internal bool RestoreAfterLoad(in StoredPersistentId id, in PiStateRecord original)
         {
             RequireStore();
-            if (!_store.TryGetSlot(in id, out int slot)) return original.Id == id && _store.RestoreReleased(in original);
+            if (!_store.TryGetSlot(in id, out int slot))
+            {
+                if (original.Id != id || !_store.RestoreReleased(in original)) return false;
+                _mutationVersion++;
+                return true;
+            }
             if (!original.Id.IsValid)
             {
                 uint generation = _store.Generation[slot];
                 if (!_store.Remove(slot)) return false;
                 _store.Generation[slot] = generation;
+                _mutationVersion++;
                 return true;
             }
             if (slot != original.Slot || original.Id != id) return false;
             _store.Entity[slot] = original.Entity;
             _store.Flags[slot] = original.Flags;
             _store.Generation[slot] = original.Generation;
+            _mutationVersion++;
             return true;
         }
 
-        internal bool TryMarkDestroyed(Entity entity, int slot, uint generation)
+        internal bool TryMarkDestroyed(Entity entity, int slot, uint generation) =>
+            TryMarkDestroyed(entity, slot, generation, out _);
+
+        internal bool TryMarkDestroyed(Entity entity, int slot, uint generation, out PiStateRecord destroyed)
         {
+            destroyed = default;
             if (!IsTracked(entity, slot, generation)) return false;
             _store.Flags[slot] = (byte)((_store.Flags[slot] & ~(PiFlags.Exists | PiFlags.Tracked)) | PiFlags.Destroyed);
+            destroyed = ReadSlot(slot);
+            _mutationVersion++;
             return true;
         }
 
@@ -148,9 +207,12 @@ namespace ECSave.Application.Tracking
             if (!_store.TryGetSlot(in id, out int slot))
             {
                 byte flags = id.Kind == StoredPersistentIdKind.Explicit ? PiFlags.Explicit : (byte)0;
-                return _store.TryAdd(in id, Entity.Null, (byte)(flags | PiFlags.Destroyed), out _);
+                if (!_store.TryAdd(in id, Entity.Null, (byte)(flags | PiFlags.Destroyed), out _)) return false;
+                _mutationVersion++;
+                return true;
             }
-            _store.Flags[slot] = (byte)((_store.Flags[slot] & ~(PiFlags.Exists | PiFlags.Tracked)) | PiFlags.Destroyed);
+            _store.Flags[slot] = (byte)((_store.Flags[slot] & ~(PiFlags.Exists | PiFlags.Tracked | PiFlags.CollectOnDestroy)) | PiFlags.Destroyed);
+            _mutationVersion++;
             return true;
         }
 
@@ -158,13 +220,16 @@ namespace ECSave.Application.Tracking
         {
             if (!IsTracked(entity, slot, generation)) return false;
             _store.Flags[slot] = (byte)(_store.Flags[slot] & ~PiFlags.CollectOnDestroy);
+            _mutationVersion++;
             return true;
         }
 
         internal bool TryRelease(in PiStateRecord state)
         {
             RequireStore();
-            return Matches(in state) && _store.Remove(state.Slot);
+            if (!Matches(in state) || !_store.Remove(state.Slot)) return false;
+            _mutationVersion++;
+            return true;
         }
 
         internal void CopyStates(NativeArray<PiStateRecord> destination) => CreateStateCopy(destination).Execute();
@@ -188,6 +253,12 @@ namespace ECSave.Application.Tracking
             return true;
         }
 
+        internal MappingSlotLookup ReadMappingSlots()
+        {
+            RequireStore();
+            return new MappingSlotLookup(in _store);
+        }
+
         internal TrackingSlotLookup ReadTrackingSlots()
         {
             RequireStore();
@@ -201,13 +272,7 @@ namespace ECSave.Application.Tracking
                 throw new ArgumentException("The PI snapshot must have one entry per registered PI.", nameof(destination));
             return new CopyPiStatesJob
             {
-                Slots = new PiStateSlots
-                {
-                    Keys = _store.Key,
-                    Entities = _store.Entity,
-                    Generations = _store.Generation,
-                    Flags = _store.Flags,
-                },
+                Slots = ReadSlots(),
                 Destination = destination,
             };
         }
@@ -226,20 +291,12 @@ namespace ECSave.Application.Tracking
             return entries;
         }
 
-        internal int CollectAfterSuccessfulSave(NativeArray<PiStateRecord>.ReadOnly savedStates)
+        public void Dispose()
         {
-            RequireStore();
-            int collected = 0;
-            foreach (var saved in savedStates)
-            {
-                if (saved.Exists || saved.Id.Kind != StoredPersistentIdKind.AutoAssigned || !Matches(in saved)) continue;
-                const byte required = PiFlags.Destroyed | PiFlags.CollectOnDestroy;
-                if ((_store.Flags[saved.Slot] & required) == required && _store.Remove(saved.Slot)) collected++;
-            }
-            return collected;
+            _loadStartColumns.Dispose();
+            _loadRegion.Dispose();
+            _store.Dispose();
         }
-
-        public void Dispose() => _store.Dispose();
 
         private bool Matches(in PiStateRecord state) => _store.IsLive(state.Slot, state.Generation) &&
             _store.Key[state.Slot] == state.Id && _store.Entity[state.Slot] == state.Entity;

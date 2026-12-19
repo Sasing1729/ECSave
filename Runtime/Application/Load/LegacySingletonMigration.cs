@@ -24,8 +24,8 @@ namespace ECSave.Application.Load
             var request = new LoadReadRequest(openRead, compressionEnabled: true);
             var raw = ReadSaveDataStage.ReadImmediately(in request, buffers, new CancellationGate(default));
             var data = ParseSaveDataStage.ParseImmediately(in raw, buffers);
-            if (data.Header.FormatVersion != SaveFormatConstants.ExistingSingletonFormatVersion)
-                throw new InvalidOperationException("Choose a version 4 save to approve a restore condition change.");
+            if (data.Header.FormatVersion < SaveFormatConstants.ExistingSingletonFormatVersion)
+                throw new InvalidOperationException("Choose a version 4 or later save to approve a restore condition change.");
             var definition = scope.Build();
             if (data.Header.GameDataVersion > definition.GameDataVersion)
                 throw new InvalidOperationException("The save uses a newer game data version than this SaveScope.");

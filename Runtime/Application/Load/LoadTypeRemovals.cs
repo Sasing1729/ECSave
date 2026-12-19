@@ -12,12 +12,33 @@ namespace ECSave.Application.Load
     {
         internal static void Populate(EntityManager manager, ref ApplyPlan plan, in CompiledRegistryView registry,
             bool removeMissingFullState, Func<int, int, bool> matchesFilter, Func<int, int, bool> baseCreationHasType,
-            BufferScope buffers)
+            BufferScope buffers, UpdateTypeCoverage fullStateCoverage = null)
         {
             var entries = plan.Entries;
             var removals = buffers.AllocateList<int>();
             var updateTypes = new ComponentType[registry.TypeCount];
             var hasUpdateCandidates = new bool?[registry.TypeCount];
+            if (fullStateCoverage != null)
+            {
+                bool anyCandidate = false;
+                for (int typeIndex = 0; typeIndex < registry.TypeCount; typeIndex++)
+                {
+                    if (fullStateCoverage.IsRequiredByEveryUpdate(typeIndex)) continue;
+                    var descriptor = registry.Types[typeIndex];
+                    if (descriptor.RestoreToExistingSingleton || descriptor.Kind == TypeKind.ChunkComponent ||
+                        descriptor.Kind == TypeKind.SharedComponent) continue;
+                    var type = EcsTypes.GetLoadComponentType(descriptor.Kind, descriptor.TypeIndex);
+                    updateTypes[typeIndex] = type;
+                    bool present = EcsQueries.HasValueApplyCandidates(manager, type);
+                    hasUpdateCandidates[typeIndex] = present;
+                    anyCandidate |= present;
+                }
+                if (!anyCandidate)
+                {
+                    plan.Removals = removals.AsArray();
+                    return;
+                }
+            }
             using var rangeStorage = new NativeArray<int>(checked(entries.Length + 1), Allocator.Temp);
             var starts = rangeStorage;
             for (int i = 0; i < entries.Length; i++)

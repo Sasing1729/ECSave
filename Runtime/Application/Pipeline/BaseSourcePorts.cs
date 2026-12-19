@@ -5,7 +5,6 @@ using ECSave.Dod.Validation;
 using ECSave.Application.Diagnostics;
 using ECSave.Application.Execution;
 using Unity.Collections;
-using Unity.Jobs;
 
 namespace ECSave.Application.Pipeline
 {
@@ -26,17 +25,8 @@ namespace ECSave.Application.Pipeline
 
     internal interface IBaseSourceSaveContributor
     {
-        bool IsEnabled { get; }
         int CountUnrecorded();
-        JobHandle ScheduleDelta(in SaveDeltaInput input, JobHandle dependency, out DeltaResult result);
+        void CompactDelta(ref SnapshotData snapshot, NativeArray<PiStateRecord>.ReadOnly piStates);
         void EncodeSection(in BaseSourceEncodeInput input, out SectionBytes section);
-    }
-
-    internal interface IBaseSourceLoadContributor
-    {
-        bool IsEnabled { get; }
-        SourceCheck CheckSources(in SourceCheckInput input, IDiagnosticsSink diagnostics);
-        void MapDerived(in MapDerivedInput input, ref MappingTable mapping);
-        void PlanDelta(in PlanDeltaInput input, BufferScope buffers, ref ApplyPlan plan);
     }
 }

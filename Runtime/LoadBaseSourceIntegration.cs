@@ -28,10 +28,9 @@ namespace ECSave
         private readonly RestoreRegion _region;
         private NativeArray<SavedEntityRecord>.ReadOnly _entities;
         private NativeArray<int> _slots;
-        private readonly List<Baseline> _baselines = new();
+        private readonly List<DeltaBaseline> _baselines = new();
         private readonly HashSet<int> _skipped = new();
-        private readonly Dictionary<Bytes16, (Entity Root, RecordedBaseState Snapshot)> _prefabs = new();
-        private readonly HashSet<BaseStateSectionKey> _prefabSections = new();
+        private readonly PrefabBaselineReader _prefabReader;
         private SaveDataView _data;
 
         internal LoadBaseSourceIntegration(SaveSystemLifetime lifetime, BaseSourceResolver resolver, BufferScope buffers,
@@ -42,6 +41,7 @@ namespace ECSave
             _buffers = buffers;
             _history = history;
             _manager = manager;
+            _prefabReader = new PrefabBaselineReader(lifetime, manager, buffers);
             _region = region;
         }
 
@@ -84,97 +84,13 @@ namespace ECSave
             {
                 if (entity.Id != BaseSourceIdentity.PrefabMember(location.Source, location.InstanceKey, location.MemberKey))
                     throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-                (prefab, snapshot) = ResolvePrefab(location.Source);
+                (prefab, snapshot) = _prefabReader.ResolvePrefab(location.Source);
                 foreach (var member in snapshot.Members)
                     if (member.Key == location.MemberKey) { template = member.Entity; break; }
                 if (template == Entity.Null && entity.Exists != 0) throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
             }
             _slots[location.EntityIndex] = _baselines.Count;
-            _baselines.Add(new Baseline(location, snapshot, target, prefab, template));
-        }
-
-        private (Entity Root, RecordedBaseState Snapshot) ResolvePrefab(Bytes16 source)
-        {
-            if (_prefabs.TryGetValue(source, out var cached)) return cached;
-            Entity chosen = Entity.Null;
-            RecordedBaseState baseline = default;
-            BaseStateSectionKey chosenSection = default;
-            Bytes16? referenceHash = null;
-            var recorder = _lifetime.BaseState;
-            foreach (Entity root in recorder.FindPrefabRoots(source))
-            {
-                if (!recorder.TryGetRecordedPrefabSection(root, out var section))
-                    throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-                var candidate = CopyPrefab(root);
-                if (chosen != Entity.Null)
-                {
-                    referenceHash ??= HashPrefab(source, in baseline);
-                    var hash = HashPrefab(source, in candidate);
-                    if (!referenceHash.HasValue || hash != referenceHash)
-                        throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-                    if (section.InstanceKey >= chosenSection.InstanceKey) continue;
-                }
-                chosen = root;
-                chosenSection = section;
-                baseline = candidate;
-            }
-            if (chosen == Entity.Null) throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-            var result = (chosen, baseline);
-            _prefabs.Add(source, result);
-            return result;
-        }
-
-        private RecordedBaseState CopyPrefab(Entity root)
-        {
-            var group = EcsStructural.GetLinkedDeletionMembers(_manager, root);
-            var members = _buffers.AllocateList<BaseSourceMember>(checked(group.Length + 1));
-            var values = _buffers.AllocateList<RecordedBaseValue>();
-            var bytes = _buffers.AllocateList<byte>();
-            var keys = new HashSet<ulong>();
-            AppendPrefabMember(root, members, values, bytes, keys);
-            foreach (Entity entity in group) AppendPrefabMember(entity, members, values, bytes, keys);
-            return new RecordedBaseState(members.AsArray().AsReadOnly(), values.AsArray().AsReadOnly(), bytes.AsArray().AsReadOnly());
-        }
-
-        private void AppendPrefabMember(Entity entity, NativeList<BaseSourceMember> members, NativeList<RecordedBaseValue> values,
-            NativeList<byte> bytes, HashSet<ulong> keys)
-        {
-            var recorder = _lifetime.BaseState;
-            if (!recorder.TryGetRecordedPrefabSection(entity, out var key) || !recorder.TryGet(key, out var baseline))
-                throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-            _prefabSections.Add(key);
-            foreach (var member in baseline.Members)
-            {
-                if (member.Entity != entity) continue;
-                if (!keys.Add(member.Key)) throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-                members.Add(member);
-                foreach (var value in baseline.Values)
-                {
-                    if (value.EntityKey != member.Key) continue;
-                    int start = bytes.Length;
-                    bytes.ResizeUninitialized(checked(start + value.Length));
-                    NativeArray<byte>.Copy(baseline.Bytes, value.Offset, bytes.AsArray(), start, value.Length);
-                    values.Add(new RecordedBaseValue(value.EntityKey, value.TypeKey, value.ElementCount,
-                        value.EnableState, start, value.Length));
-                }
-                return;
-            }
-            throw new PipelineFailureException(StoredErrorCode.BaseSourceMissing);
-        }
-
-        private Bytes16? HashPrefab(Bytes16 source, in RecordedBaseState snapshot)
-        {
-            var localKeys = new Dictionary<Entity, ulong>();
-            foreach (var member in snapshot.Members) localKeys.Add(member.Entity, member.Key);
-            var registry = _lifetime.Registry.View;
-            return BaseStateCanonicalHasher.Compute(0, in snapshot, in registry, _lifetime.Registry.Schedulers, entity =>
-            {
-                if (localKeys.TryGetValue(entity, out ulong key))
-                    return new BaseStateReference { Kind = BaseStateReferenceKind.Source, SourceKind = 1, Source = source, EntityKey = key };
-                if (_lifetime.BaseState.TryGetStableReference(entity, out var reference)) return reference;
-                return _lifetime.Tracking.TryGetPersistentId(entity, out var id)
-                    ? new BaseStateReference { Kind = BaseStateReferenceKind.PersistentId, PersistentId = id } : default;
-            });
+            _baselines.Add(new DeltaBaseline(location, snapshot, target, prefab, template));
         }
 
         public bool Skip(int entityIndex) => _skipped.Contains(entityIndex);
@@ -202,42 +118,15 @@ namespace ECSave
             var registry = _lifetime.Registry.View;
             var rows = new List<DeltaFallbackRow>[registry.TypeCount];
             using var encodingScratch = new BufferScope();
-            var ids = BuildReferenceIds(in registry, in mapping, encodingScratch);
+            var ids = BaseSourceReferenceResolver.BuildReferenceIds(_baselines, _slots, _entities.Length,
+                in registry, in mapping, encodingScratch);
             var prefabIds = new Dictionary<(Bytes16, ulong), EntityIdMap>();
-            var existingPrefabs = new HashSet<(Bytes16, ulong)>();
-            var prefabCreates = new Dictionary<(Bytes16, ulong), (Entity Prefab, Dictionary<ulong, int> Entries)>();
-            var prefabRemovals = new Dictionary<(Bytes16, ulong), List<ulong>>();
-            var sceneCreates = new List<int>();
-            var prefabBindings = new List<(StoredPersistentId Id, Entity Template, Bytes16 Source, ulong InstanceKey, ulong MemberKey)>();
+            var planner = new PrefabRestorePlanner();
             foreach (var baseline in _baselines)
             {
                 var location = baseline.Location;
                 int entity = location.EntityIndex;
-                if (baseline.Prefab != Entity.Null && mapping.RuntimeEntityOf[entity] != Entity.Null)
-                    existingPrefabs.Add((location.Source, location.InstanceKey));
-                if (baseline.Prefab != Entity.Null && _entities[entity].Exists == 0 &&
-                    mapping.State[entity] == MappingState.None)
-                {
-                    var key = (location.Source, location.InstanceKey);
-                    if (!prefabRemovals.TryGetValue(key, out var removedMembers))
-                        prefabRemovals.Add(key, removedMembers = new List<ulong>());
-                    removedMembers.Add(location.MemberKey);
-                }
-                if (_entities[entity].Exists == 0 || mapping.State[entity] is MappingState.Skipped or MappingState.OutOfRegion)
-                    continue;
-                if (mapping.RuntimeEntityOf[entity] == Entity.Null)
-                {
-                    if (baseline.Prefab == Entity.Null) sceneCreates.Add(entity);
-                    else
-                    {
-                        var key = (location.Source, location.InstanceKey);
-                        if (!prefabCreates.TryGetValue(key, out var batch))
-                            prefabCreates.Add(key, batch = (baseline.Prefab, new Dictionary<ulong, int>()));
-                        batch.Entries.Add(location.MemberKey, entity);
-                    }
-                }
-                if (baseline.Prefab != Entity.Null)
-                    prefabBindings.Add((_entities[entity].Id, baseline.Template, location.Source, location.InstanceKey, location.MemberKey));
+                if (!planner.Include(in baseline, in mapping, _entities[entity])) continue;
                 var removed = ReadRemovedTypes(in location, in registry);
                 foreach (var value in baseline.Snapshot.Values)
                 {
@@ -251,12 +140,14 @@ namespace ECSave
                         var key = (location.Source, location.InstanceKey);
                         if (!prefabIds.TryGetValue(key, out rowIds))
                         {
-                            rowIds = PrefabReferenceIds(in ids, in location, encodingScratch);
+                            rowIds = BaseSourceReferenceResolver.PrefabReferenceIds(_baselines, _entities.Length,
+                                in ids, in location, encodingScratch);
                             prefabIds.Add(key, rowIds);
                         }
                     }
                     using var valueScratch = new BufferScope();
-                    var bytes = Encode(in type, typeIndex, in value, baseline.Snapshot.Bytes, in rowIds, valueScratch);
+                    var bytes = DeltaValueEncoder.Encode(_lifetime.Registry.Schedulers[typeIndex], _buffers,
+                        in type, in value, baseline.Snapshot.Bytes, in rowIds, valueScratch);
                     (rows[typeIndex] ??= new List<DeltaFallbackRow>()).Add(
                         new DeltaFallbackRow(entity, value.ElementCount, value.EnableState != 1, bytes));
                 }
@@ -272,73 +163,19 @@ namespace ECSave
             }
             var paths = saved.Paths;
             effective = new LoadDecodeSections(in paths, effectiveSections);
-            var requests = new List<PrefabCreationRequest>();
-            foreach (var batch in prefabCreates)
-            {
-                if (existingPrefabs.Contains(batch.Key)) throw new PipelineFailureException(StoredErrorCode.CompatibilityFailed);
-                prefabRemovals.TryGetValue(batch.Key, out var removedMembers);
-                requests.Add(new PrefabCreationRequest(batch.Value.Prefab, batch.Value.Entries, removedMembers));
-            }
+            var requests = planner.BuildRequests();
             var protectedEntities = _buffers.OwnNative(new NativeParallelHashSet<Entity>(16, Allocator.Persistent));
             foreach (var section in _lifetime.BaseState.ReadySections())
                 foreach (var member in section.Value.Members)
                     protectedEntities.Add(member.Entity);
             foreach (var entity in _lifetime.BaseState.LivePrefabMembers(_lifetime.PiState))
                 protectedEntities.Add(entity);
-            if (!_lifetime.BaseState.TryObserveLoad(new List<BaseStateSectionKey>(_prefabSections), out var prefabCheck))
+            if (!_lifetime.BaseState.TryObserveLoad(_prefabReader.ObservedSections(), out var prefabCheck))
                 throw new PipelineFailureException(StoredErrorCode.BaseStateMissing);
+            var sceneCreates = planner.SceneCreates;
             return new PreparedDeltaLoad(_slots.AsReadOnly(), protectedEntities.AsReadOnly(), PrefabHasType,
                 plan => new CreateLoadPrefabInstancesStep(in plan, requests, _buffers, sceneCreates),
-                prefabBindings.Count == 0 ? null : new RebindPrefabStep(_lifetime.BaseState, prefabBindings), prefabCheck);
-        }
-
-        private EntityIdMap PrefabReferenceIds(in EntityIdMap shared, in SavedDeltaLocation location, BufferScope scratch)
-        {
-            var positions = scratch.OwnNative(new UnsafeHashMap<Entity, int>(_entities.Length, Allocator.Persistent));
-            foreach (var entry in shared.Positions) positions.TryAdd(entry.Key, entry.Value);
-            foreach (var member in _baselines)
-                if (member.Template != Entity.Null && member.Location.Source == location.Source &&
-                    member.Location.InstanceKey == location.InstanceKey)
-                    positions[member.Template] = member.Location.EntityIndex;
-            var result = shared;
-            result.Positions = positions.AsReadOnly();
-            return result;
-        }
-
-        private sealed class RebindPrefabStep : IApplyStep
-        {
-            private readonly BaseStateRecorder _recorder;
-            private readonly List<(StoredPersistentId Id, Entity Template, Bytes16 Source, ulong InstanceKey, ulong MemberKey)> _bindings;
-            private readonly (Entity Template, Bytes16 Source, ulong InstanceKey, ulong MemberKey)[] _undo;
-            private int _written;
-
-            internal RebindPrefabStep(BaseStateRecorder recorder,
-                List<(StoredPersistentId Id, Entity Template, Bytes16 Source, ulong InstanceKey, ulong MemberKey)> bindings)
-            {
-                _recorder = recorder;
-                _bindings = bindings;
-                _undo = new (Entity, Bytes16, ulong, ulong)[bindings.Count];
-                recorder.ReservePrefabBindings(bindings.Count);
-            }
-
-            public StepResult Apply(ApplyContext context)
-            {
-                foreach (var binding in _bindings)
-                {
-                    _undo[_written++] = _recorder.ReadPrefabBinding(binding.Id);
-                    _recorder.WritePrefabBinding(binding.Id, (binding.Template, binding.Source, binding.InstanceKey, binding.MemberKey));
-                }
-                return StepResult.Success;
-            }
-
-            public void Undo(ApplyContext context)
-            {
-                while (_written > 0)
-                {
-                    int index = --_written;
-                    _recorder.WritePrefabBinding(_bindings[index].Id, _undo[index]);
-                }
-            }
+                planner.Bindings.Count == 0 ? null : new RebindPrefabStep(_lifetime.BaseState, planner.Bindings), prefabCheck);
         }
 
         private bool PrefabHasType(int slot, int typeIndex)
@@ -363,55 +200,6 @@ namespace ECSave
                 result.Add(key);
             }
             return result;
-        }
-
-        private EntityIdMap BuildReferenceIds(in CompiledRegistryView registry, in MappingTable mapping, BufferScope buffers)
-        {
-            var positions = buffers.OwnNative(new UnsafeHashMap<Entity, int>(_entities.Length, Allocator.Persistent));
-            for (int index = 0; index < _entities.Length; index++)
-            {
-                if (mapping.RuntimeEntityOf[index] != Entity.Null) positions.TryAdd(mapping.RuntimeEntityOf[index], index);
-                int slot = _slots[index];
-                if (slot >= 0 && _baselines[slot].Target != Entity.Null) positions.TryAdd(_baselines[slot].Target, index);
-            }
-            var descriptors = buffers.OwnNative(new UnsafeHashMap<int, TypeDescriptor>(registry.TypeCount, Allocator.Persistent));
-            foreach (var type in registry.Types) descriptors.TryAdd(type.TypeIndex, type);
-            return new EntityIdMap { Positions = positions.AsReadOnly(), DescriptorsByTypeIndex = descriptors.AsReadOnly(),
-                References = registry.Refs.IsCreated ? registry.Refs : buffers.AllocateArray<EntityRefDescriptor>(0).AsReadOnly() };
-        }
-
-        private NativeArray<byte>.ReadOnly Encode(in TypeDescriptor type, int index, in RecordedBaseValue row,
-            NativeArray<byte>.ReadOnly snapshot, in EntityIdMap ids, BufferScope scratch)
-        {
-            var destination = _buffers.AllocateArray<byte>(checked(row.ElementCount * type.ElementSize));
-            if (destination.Length == 0) return destination.AsReadOnly();
-            var source = scratch.AllocateArray<byte>(row.Length);
-            NativeArray<byte>.Copy(snapshot, row.Offset, source, 0, row.Length);
-            var records = scratch.AllocateArray<ErrorRecord>(ErrorBuffer.Capacity);
-            int count = 0, dropped = 0;
-            var errors = new ErrorBuffer { Count = &count, DroppedCount = &dropped, Records = (ErrorRecord*)records.GetUnsafePtr() };
-            var context = new EncodeContext { Type = type, Source = source, SourceRowCount = row.ElementCount,
-                SourceRows = scratch.AllocateArray<int>(0), Destination = destination, EntityIds = ids, Errors = new ErrorWriter(&errors) };
-            var args = new SectionArgs { TypeIndex = type.TypeIndex, Count = row.ElementCount, Context = &context };
-            _lifetime.Registry.Schedulers[index].ScheduleEncode(in args, default).Complete();
-            if (errors.WrittenCount != 0 || errors.Dropped != 0) throw new PipelineFailureException(StoredErrorCode.CompatibilityFailed);
-            return destination.AsReadOnly();
-        }
-
-        private readonly struct Baseline
-        {
-            internal readonly SavedDeltaLocation Location;
-            internal readonly RecordedBaseState Snapshot;
-            internal readonly Entity Target, Prefab, Template;
-
-            internal Baseline(SavedDeltaLocation location, RecordedBaseState snapshot, Entity target, Entity prefab, Entity template)
-            {
-                Location = location;
-                Snapshot = snapshot;
-                Target = target;
-                Prefab = prefab;
-                Template = template;
-            }
         }
     }
 }

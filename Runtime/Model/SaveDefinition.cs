@@ -54,19 +54,19 @@ namespace ECSave.Model
         public RegisteredTypeKind Kind { get; }
         public EntityMatch Match { get; }
         public bool DoNotTrack { get; }
-        public bool CollectDestroyedPersistentIds { get; }
+        public bool OmitDestroyedEntities { get; }
         internal bool RestoreToExistingSingleton { get; }
         public IReadOnlyList<SchemaDeclaration> Schema { get; }
 
         public TypeRegistrationDefinition(Type type, RegisteredTypeKind kind, EntityMatch match,
-            bool doNotTrack, bool collectDestroyedPersistentIds, IReadOnlyList<SchemaDeclaration> schema,
+            bool doNotTrack, bool omitDestroyedEntities, IReadOnlyList<SchemaDeclaration> schema,
             bool restoreToExistingSingleton = false)
         {
             Type = type;
             Kind = kind;
             Match = match;
             DoNotTrack = doNotTrack;
-            CollectDestroyedPersistentIds = collectDestroyedPersistentIds;
+            OmitDestroyedEntities = omitDestroyedEntities;
             RestoreToExistingSingleton = restoreToExistingSingleton;
             var copy = new SchemaDeclaration[schema.Count];
             for (int i = 0; i < copy.Length; i++)

@@ -37,7 +37,7 @@ namespace ECSave.Dod.Jobs
             for (int index = 0; index < Sections.Length; index++)
             {
                 var section = Sections[index];
-                if (section.Kind < SectionKind.EntityTable || section.Kind > SectionKind.SingletonBindings ||
+                if (section.Kind < SectionKind.EntityTable || section.Kind > SectionKind.RestoreRequirements ||
                     section.Kind < previousKind || (index == 0) != (section.Kind == SectionKind.EntityTable) ||
                     (section.Kind == SectionKind.BaseSource && previousKind == SectionKind.BaseSource))
                 {
@@ -46,6 +46,17 @@ namespace ECSave.Dod.Jobs
                 }
 
                 var source = payloads + section.Offset;
+                if (section.Kind == SectionKind.RestoreRequirements)
+                {
+                    if (previousKind == SectionKind.RestoreRequirements || section.Length != 1 ||
+                        source[0] != SaveFormatConstants.RequireFullRestore ||
+                        formatVersion == SaveFormatConstants.SectionScopedBaseSourceVersion)
+                    {
+                        Error[0] = StoredErrorCode.SectionMalformed;
+                        return;
+                    }
+                    formatVersion = SaveFormatConstants.FullRestoreFormatVersion;
+                }
                 if (section.Kind == SectionKind.SingletonBindings)
                 {
                     if (previousKind == SectionKind.SingletonBindings ||
@@ -62,7 +73,7 @@ namespace ECSave.Dod.Jobs
                         ? SaveFormatConstants.InstanceScopedBaseSourceVersion
                         : SaveFormatConstants.SectionScopedBaseSourceVersion;
                 if (section.Kind != SectionKind.EntityTable && section.Kind != SectionKind.BaseSource &&
-                    section.Kind != SectionKind.SingletonBindings)
+                    section.Kind != SectionKind.SingletonBindings && section.Kind != SectionKind.RestoreRequirements)
                 {
                     ulong typeKey = section.Length < sizeof(ulong) ? 0 : CanonicalFormat.ReadU64(source);
                     if (typeKey == 0 || (section.Kind == previousKind && typeKey <= previousTypeKey))
