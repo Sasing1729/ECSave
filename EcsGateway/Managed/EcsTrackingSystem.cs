@@ -16,9 +16,13 @@ namespace ECSave.EcsGateway.Managed
         {
             var tracking = world.GetOrCreateSystemManaged<EcsTrackingSystem>();
             if (tracking._handler != null) throw new InvalidOperationException("This World already has a tracking handler.");
+
             var simulation = world.GetOrCreateSystemManaged<SimulationSystemGroup>();
+            var playback = world.GetOrCreateSystemManaged<EndSimulationEntityCommandBufferSystem>();
+            simulation.AddSystemToUpdateList(playback);
             simulation.AddSystemToUpdateList(tracking);
             simulation.SortSystems();
+
             tracking.SetHandler(handler);
             tracking.Enabled = true;
             return tracking;
