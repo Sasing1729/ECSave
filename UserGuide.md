@@ -6,7 +6,7 @@ ECSave は Unity Entities のデータを保存・復元するライブラリで
 
 ### 導入
 
-Unity 6000.6 以降のプロジェクトで **Window → Package Management → Package Manager** を開き、**＋ → Install package from git URL…** を選びます。配布元の ECSave Git URL を入力してインストールします。ECSave のパッケージ ID は `com.ecsave.core` で、依存する Unity Entities 6.6.0 は Package Manager が解決します。
+Unity 6000.6 以降のプロジェクトで **Window → Package Management → Package Manager** を開き、**＋ → Install package from git URL…** を選びます。`https://github.com/Sasing1729/ECSave-UPM.git` を入力してインストールします。ECSave のパッケージ ID は `com.ecsave.core` で、依存する Unity Entities 1.5.0 は Package Manager が解決します。
 
 更新するときは配布元が案内する新しい版の URL を指定します。以前に ECSave を `Assets` へコピーして導入した場合は、二重登録を避けるため、既存のライブラリをプロジェクトのバックアップを取ったうえで取り除いてからインストールします。`ECSave.lock.json` は利用側プロジェクトに保持します。
 
