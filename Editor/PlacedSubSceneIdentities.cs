@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
-using UnityEditor.Build.Reporting;
+using UnityEditor.Build.Content;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -17,8 +17,9 @@ namespace ECSave.Editor
 
         private static void UpdateScene(Scene scene, string path)
         {
+            var prefabStage = PrefabStageUtility.GetCurrentPrefabStage();
             if (EditorApplication.isPlayingOrWillChangePlaymode ||
-                PrefabStageUtility.GetCurrentPrefabStage()?.scene == scene) return;
+                (prefabStage != null && prefabStage.scene == scene)) return;
             try { Assign(FindPlacements(scene), ReadOwner, ResolveOwner); }
             catch (InvalidOperationException error) { Debug.LogError(error.Message); }
         }
@@ -73,13 +74,11 @@ namespace ECSave.Editor
                 : null;
     }
 
-    internal sealed class PlacedSubSceneBuildValidation : IProcessSceneWithReport
+    internal sealed class PlacedSubSceneBuildValidation : AssetPostprocessor
     {
-        public int callbackOrder => 0;
-
-        public void OnProcessScene(Scene scene, BuildReport report)
+        private void OnProcessScene(Scene scene, SceneImportContext context)
         {
-            if (report == null) return;
+            if (!BuildPipeline.isBuildingPlayer) return;
             var keys = new HashSet<ulong>();
             foreach (var placement in PlacedSubSceneIdentities.FindPlacements(scene))
             {

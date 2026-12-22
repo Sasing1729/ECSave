@@ -12,6 +12,7 @@ using UnityEngine;
 namespace ECSave.Editor
 {
     [InitializeOnLoad]
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class EditorUnregisteredTypeCatalog
     {
         private static readonly Dictionary<Type, bool?> Eligibility = new Dictionary<Type, bool?>();

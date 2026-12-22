@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace ECSave.Registration
 {
     /// <summary>Stores generated type schedulers for the lifetime of the player domain.</summary>
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class KernelRegistry
     {
         private static readonly KernelSchedulerRegistry Registry = new KernelSchedulerRegistry();

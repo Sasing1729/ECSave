@@ -12,6 +12,7 @@ using Unity.Profiling;
 namespace ECSave.Application.Tracking
 {
     /// <summary>Owns the PI store and is its sole main-thread writer.</summary>
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class PiStateManager : IDisposable
     {
         private static long _nextStoreId;

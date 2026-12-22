@@ -1,0 +1,58 @@
+<!-- Auto generated from 'C:/Users/ceasi/ECSave/Assets/ECSave/Editor/ECSave.Editor.asmdef' -->
+<Project Sdk="Unity.Test.Sdk">
+  <PropertyGroup>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <EnableUnityEngineReferences>true</EnableUnityEngineReferences>
+    <AssemblyName>ECSave.Editor</AssemblyName>
+    <RootNamespace>ECSave.Editor</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsUnityTestAssembly>false</IsUnityTestAssembly>
+  </PropertyGroup>
+  <PropertyGroup>
+    <UnityPlatformInclude>Editor</UnityPlatformInclude>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="**/.*" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DesignTimeBuild)' == 'true'">
+    <None Include="**/*.uxml" />
+    <None Include="**/*.uss" />
+    <None Include="**/*.shader" />
+    <None Include="**/*.compute" />
+    <None Include="**/*.cginc" />
+    <None Include="**/*.hlsl" />
+    <None Include="**/*.glslinc" />
+    <None Include="**/*.template" />
+    <None Include="**/*.raytrace" />
+    <None Include="**/*.urtshader" />
+    <None Include="**/*.asmdef" />
+    <None Include="**/*.txt" />
+    <None Include="**/*.xml" />
+    <None Include="**/*.fnt" />
+    <None Include="**/*.cd" />
+    <None Include="**/*.rsp" />
+    <None Include="**/*.asmref" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Runtime/ECSave.Runtime.gen.csproj" />
+    <ProjectReference Include="../Contracts/ECSave.Contracts.gen.csproj" />
+    <ProjectReference Include="../SchemaCore/ECSave.SchemaCore.gen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <UpmProjectReference Include="UnityEngine.UI.gen.csproj" />
+    <UpmProjectReference Include="UnityEditor.UI.gen.csproj" />
+    <UpmProjectReference Include="UnityEngine.TestRunner.gen.csproj" />
+    <UpmProjectReference Include="UnityEditor.TestRunner.gen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Unity.Cecil.Awesome.dll" />
+    <Reference Include="Unity.Collections.LowLevel.ILSupport.dll" />
+    <Reference Include="Unity.SharpZipLib.dll" />
+    <Reference Include="NuGetForUnity.PluginAPI.dll" />
+    <Reference Include="Newtonsoft.Json.dll" />
+    <Reference Include="Mono.Cecil.dll" />
+  </ItemGroup>
+  <!-- This assembly's own analyzer scope file, so its scoped analyzers, ruleset, globalconfig and additional files apply here. Projects that reference this one receive the same file automatically. -->
+  <Import Project="$(MSBuildProjectDirectory)/ECSave.Editor.Analyzers.gen.props" Condition="Exists('$(MSBuildProjectDirectory)/ECSave.Editor.Analyzers.gen.props')" />
+</Project>

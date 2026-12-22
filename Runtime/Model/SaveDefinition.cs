@@ -158,6 +158,7 @@ namespace ECSave.Model
 
     internal enum SaveIdAllocation { Random, Seed, Sequence }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal readonly struct SaveRuntimeSettings
     {
         internal static readonly SaveRuntimeSettings Default = new SaveRuntimeSettings(

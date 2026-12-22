@@ -79,10 +79,10 @@ namespace ECSave.Application.Load
             return new ApplyPlan { Entries = entries };
         }
 
-        private enum EntryError { None, MissingTarget, InvalidState, MissingBaseSlot }
+        internal enum EntryError { None, MissingTarget, InvalidState, MissingBaseSlot }
 
         [BurstCompile]
-        private static unsafe EntryError BuildEntries(SavedEntityRecord* saved, MappingState* states,
+        internal static unsafe EntryError BuildEntries(SavedEntityRecord* saved, MappingState* states,
             Entity* targets, int* baseSlots, PlanEntry* entries, int count)
         {
             for (int i = 0; i < count; i++)

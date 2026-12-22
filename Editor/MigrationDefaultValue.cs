@@ -4,6 +4,7 @@ using ECSave.Schema;
 
 namespace ECSave.Editor
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class MigrationDefaultValue
     {
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;

@@ -11,6 +11,7 @@ namespace ECSave.Application.Pipeline
 {
     internal enum PipelineSchedule { Default, LoadWithWorkerRelease }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class AsyncDriver
     {
         private static readonly long FrameBudgetTicks = Stopwatch.Frequency / 1000;

@@ -5,6 +5,7 @@ using ECSave.Model;
 namespace ECSave.Registration
 {
     /// <summary>Stores the generated registration callback for each SaveScope type.</summary>
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GeneratedConfigurations
     {
         private static readonly object Gate = new object();
@@ -38,6 +39,7 @@ namespace ECSave.Registration
     }
 
 #if UNITY_EDITOR
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GeneratedMigrationSources
     {
         private static readonly object Gate = new object();

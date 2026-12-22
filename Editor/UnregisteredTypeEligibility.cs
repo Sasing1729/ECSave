@@ -4,6 +4,7 @@ using Mono.Cecil;
 
 namespace ECSave.Editor
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class UnregisteredTypeEligibility
     {
         private static readonly HashSet<string> ExcludedTypes = new HashSet<string>(StringComparer.Ordinal)

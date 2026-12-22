@@ -4,6 +4,7 @@ using System.IO;
 
 namespace ECSave.Application.Diagnostics
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class UnregisteredTypeCatalog
     {
         internal const string ResourceName = "ECSave.UnregisteredTypeCatalog";

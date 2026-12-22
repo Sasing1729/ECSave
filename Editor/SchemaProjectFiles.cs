@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using ECSave.Schema;
 using UnityEditor;
@@ -7,6 +8,7 @@ using UnityEditor.Compilation;
 
 namespace ECSave.Editor
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class SchemaProjectFiles
     {
         internal const string DefaultLock = "ECSave.lock.json";
@@ -51,10 +53,17 @@ namespace ECSave.Editor
 
         internal static Guid ResolveRuntimeAssembly()
         {
-            string path = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("ECSave.Runtime");
-            string reference = AssetDatabase.AssetPathToGUID(path);
+            var project = CompilationPipeline.GetProjects(ProjectTarget.Editor)
+                .FirstOrDefault(candidate => candidate.name == "ECSave.Runtime");
+            if (project == null)
+                throw new InvalidOperationException("The ECSave.Runtime project was not found.");
+
+            string path = AssetDatabase.FindAssets($"{project.name} t:asmdef")
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .FirstOrDefault(candidate => Path.GetFileNameWithoutExtension(candidate) == project.name);
+            string reference = path == null ? null : AssetDatabase.AssetPathToGUID(path);
             if (!Guid.TryParseExact(reference, "N", out var assemblyGuid))
-                throw new InvalidOperationException("The ECSave.Runtime assembly definition was not found.");
+                throw new InvalidOperationException("The ECSave.Runtime assembly definition asset was not found.");
             return assemblyGuid;
         }
 

@@ -7,6 +7,7 @@ using UnityEditor;
 
 namespace ECSave.Baking
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class BaseSourceBakingIdentity
     {
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);

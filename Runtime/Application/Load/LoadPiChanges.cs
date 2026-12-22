@@ -66,7 +66,7 @@ namespace ECSave.Application.Load
         }
 
         [BurstCompile]
-        private static unsafe bool AreMappedUpdates(PlanEntry* entries, SavedEntityRecord* saved, MappingState* mapping, int count)
+        internal static unsafe bool AreMappedUpdates(PlanEntry* entries, SavedEntityRecord* saved, MappingState* mapping, int count)
         {
             for (int i = 0; i < count; i++)
             {

@@ -1,0 +1,57 @@
+<!-- Auto generated from 'C:/Users/ceasi/ECSave/Assets/ECSave/EcsGateway/ECSave.EcsGateway.asmdef' -->
+<Project Sdk="Unity.Sdk">
+  <PropertyGroup>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <EnableUnityEngineReferences>true</EnableUnityEngineReferences>
+    <AssemblyName>ECSave.EcsGateway</AssemblyName>
+    <RootNamespace>ECSave.EcsGateway</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="Baking/**;**/.*" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DesignTimeBuild)' == 'true'">
+    <None Include="**/*.uxml" Exclude="Baking/**" />
+    <None Include="**/*.uss" Exclude="Baking/**" />
+    <None Include="**/*.shader" Exclude="Baking/**" />
+    <None Include="**/*.compute" Exclude="Baking/**" />
+    <None Include="**/*.cginc" Exclude="Baking/**" />
+    <None Include="**/*.hlsl" Exclude="Baking/**" />
+    <None Include="**/*.glslinc" Exclude="Baking/**" />
+    <None Include="**/*.template" Exclude="Baking/**" />
+    <None Include="**/*.raytrace" Exclude="Baking/**" />
+    <None Include="**/*.urtshader" Exclude="Baking/**" />
+    <None Include="**/*.asmdef" Exclude="Baking/**" />
+    <None Include="**/*.txt" Exclude="Baking/**" />
+    <None Include="**/*.xml" Exclude="Baking/**" />
+    <None Include="**/*.fnt" Exclude="Baking/**" />
+    <None Include="**/*.cd" Exclude="Baking/**" />
+    <None Include="**/*.rsp" Exclude="Baking/**" />
+    <None Include="**/*.asmref" Exclude="Baking/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Contracts/ECSave.Contracts.gen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <UpmProjectReference Include="Unity.Entities.gen.csproj" />
+    <UpmProjectReference Include="Unity.Scenes.gen.csproj" />
+    <UpmProjectReference Include="Unity.Collections.gen.csproj" />
+    <UpmProjectReference Include="Unity.Burst.gen.csproj" />
+    <UpmProjectReference Include="Unity.Mathematics.gen.csproj" />
+    <UpmProjectReference Include="Unity.Mathematics.Extensions.gen.csproj" />
+    <UpmProjectReference Include="UnityEngine.UI.gen.csproj" />
+    <UpmProjectReference Include="UnityEditor.UI.gen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Unity.Cecil.Awesome.dll" />
+    <Reference Include="Unity.Collections.LowLevel.ILSupport.dll" />
+    <Reference Include="Unity.SharpZipLib.dll" />
+    <Reference Include="nunit.framework.dll" />
+    <Reference Include="NuGetForUnity.PluginAPI.dll" />
+    <Reference Include="Newtonsoft.Json.dll" />
+    <Reference Include="Mono.Cecil.dll" />
+  </ItemGroup>
+  <!-- This assembly's own analyzer scope file, so its scoped analyzers, ruleset, globalconfig and additional files apply here. Projects that reference this one receive the same file automatically. -->
+  <Import Project="$(MSBuildProjectDirectory)/ECSave.EcsGateway.Analyzers.gen.props" Condition="Exists('$(MSBuildProjectDirectory)/ECSave.EcsGateway.Analyzers.gen.props')" />
+</Project>

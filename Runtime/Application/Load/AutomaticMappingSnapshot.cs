@@ -232,7 +232,7 @@ namespace ECSave.Application.Load
         }
 
         [BurstCompile]
-        private static unsafe bool AllVerified(BindingObservation* status, int count)
+        internal static unsafe bool AllVerified(BindingObservation* status, int count)
         {
             int mismatches = 0;
             for (int i = 0; i < count; i++)

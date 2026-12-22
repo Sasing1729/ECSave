@@ -67,11 +67,11 @@ namespace ECSave.Application.Load
         }
 
         [BurstCompile]
-        private static unsafe bool CoversAllRows(DecodeSectionView* source, int count) =>
+        internal static unsafe bool CoversAllRows(DecodeSectionView* source, int count) =>
             source->CoversEveryEntityInOrder(count);
 
         [BurstCompile]
-        private static unsafe void CopyExists(SavedEntityRecord* saved, byte* exists, int count)
+        internal static unsafe void CopyExists(SavedEntityRecord* saved, byte* exists, int count)
         {
             for (int i = 0; i < count; i++) exists[i] = saved[i].Exists;
         }

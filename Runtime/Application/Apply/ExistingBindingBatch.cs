@@ -103,7 +103,7 @@ namespace ECSave.Application.Apply
             saved.Exists != 0 && original.Id == change.Id && original.Exists && original.Entity == entry.Target;
 
         [BurstCompile]
-        private static unsafe bool IndexOrderedUpdates(PlanEntry* entries, SavedEntityRecord* saved,
+        internal static unsafe bool IndexOrderedUpdates(PlanEntry* entries, SavedEntityRecord* saved,
             LoadPiChange* changes, PiStateRecord* originals, int count, ref UnsafeHashMap<Entity, int> targets)
         {
             for (int i = 0; i < count; i++)

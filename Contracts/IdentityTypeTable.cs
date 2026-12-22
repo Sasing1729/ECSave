@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace ECSave
 {
     /// <summary>明示 PI の型 → TypeKey の表（D-6）。生成コードが起動時に 1 回登録する（冪等）。D7 の例外。</summary>
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class IdentityTypeTable
     {
         private static readonly Dictionary<Type, ulong> Table = new Dictionary<Type, ulong>();

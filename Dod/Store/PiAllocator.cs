@@ -28,17 +28,17 @@ namespace ECSave.Dod.Store
 
         public static PiAllocator<THasher> NonDeterministic()
         {
-            return new PiAllocator<THasher> { _mode = PiAllocationMode.NonDeterministic };
+            return new PiAllocator<THasher> { _hasher = default, _mode = PiAllocationMode.NonDeterministic };
         }
 
         public static PiAllocator<THasher> Seed(ulong seed)
         {
-            return new PiAllocator<THasher> { _mode = PiAllocationMode.Seed, _value = seed };
+            return new PiAllocator<THasher> { _hasher = default, _mode = PiAllocationMode.Seed, _value = seed };
         }
 
         public static PiAllocator<THasher> Sequence(ulong start)
         {
-            return new PiAllocator<THasher> { _mode = PiAllocationMode.Sequence, _value = start };
+            return new PiAllocator<THasher> { _hasher = default, _mode = PiAllocationMode.Sequence, _value = start };
         }
 
         public StoredPersistentId Next(in PiStore store, NativeParallelHashSet<StoredPersistentId>.ReadOnly reserved = default)

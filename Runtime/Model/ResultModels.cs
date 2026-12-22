@@ -84,6 +84,7 @@ namespace ECSave
         }
     }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public readonly struct SerializeResult
     {
         private static readonly IReadOnlyList<WarningItem> NoWarnings = Array.Empty<WarningItem>();
@@ -109,6 +110,7 @@ namespace ECSave
     }
 
 #nullable enable annotations
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public readonly struct LoadResult
     {
         private static readonly IReadOnlyList<WarningItem> NoWarnings = Array.Empty<WarningItem>();

@@ -44,6 +44,7 @@ namespace ECSave.Application.Registry
     }
 
     /// <summary>Historical layout data compiled into the Runtime assembly by the schema tool.</summary>
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed partial class LockSchemaLayouts
     {
         private readonly HistoricalSchemaLayout[] _layouts;

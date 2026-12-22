@@ -3,6 +3,7 @@ using System.Text;
 
 namespace ECSave
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public readonly struct WorldIdentity : IEquatable<WorldIdentity>
     {
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);

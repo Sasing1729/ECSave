@@ -39,6 +39,7 @@ namespace ECSave.Application.Diagnostics
             catch { }
         }
 
+        [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
         private sealed class UnityLogSink : ILogSink
         {
             internal static readonly UnityLogSink Instance = new UnityLogSink();

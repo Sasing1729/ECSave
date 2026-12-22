@@ -156,7 +156,7 @@ namespace ECSave.Application.Load
         }
 
         [BurstCompile]
-        private static unsafe void ExecuteValidation(ValidateSaveDataJob* validation) => validation->Execute();
+        internal static unsafe void ExecuteValidation(ValidateSaveDataJob* validation) => validation->Execute();
 
         private static SaveDataView GetResult(in ValidateSaveDataJob validation)
         {
@@ -207,7 +207,7 @@ namespace ECSave.Application.Load
         }
 
         [BurstCompile]
-        private static unsafe bool ValidateChecksum(byte* bytes, int length, in HeaderInfo header,
+        internal static unsafe bool ValidateChecksum(byte* bytes, int length, in HeaderInfo header,
             byte* workspace, out StoredErrorCode error) =>
             SaveHeaderValidator.ValidateChecksum(bytes, length, in header, workspace, out error);
 

@@ -6,6 +6,7 @@ using UnityEngine;
 
 namespace ECSave.Application.Registry
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class SaveSystemRegistry
     {
         private static readonly Dictionary<ulong, World> Worlds = new Dictionary<ulong, World>();

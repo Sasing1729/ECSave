@@ -9,6 +9,7 @@ using Unity.Entities;
 
 namespace ECSave.Application.Tracking
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class TrackingCoordinator : ITickHandler, IDisposable
     {
         private readonly World _world;

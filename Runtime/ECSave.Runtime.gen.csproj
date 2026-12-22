@@ -1,0 +1,83 @@
+<!-- Auto generated from 'C:/Users/ceasi/ECSave/Assets/ECSave/Runtime/ECSave.Runtime.asmdef' -->
+<Project Sdk="Unity.Sdk">
+  <PropertyGroup>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <EnableUnityEngineReferences>true</EnableUnityEngineReferences>
+    <AssemblyName>ECSave.Runtime</AssemblyName>
+    <RootNamespace>ECSave</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="**/.*" />
+    <Compile Include="../../ECSaveGenerated/**/*.cs" Exclude="../../ECSaveGenerated/**/.*" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DesignTimeBuild)' == 'true'">
+    <None Include="**/*.uxml" />
+    <None Include="**/*.uss" />
+    <None Include="**/*.shader" />
+    <None Include="**/*.compute" />
+    <None Include="**/*.cginc" />
+    <None Include="**/*.hlsl" />
+    <None Include="**/*.glslinc" />
+    <None Include="**/*.template" />
+    <None Include="**/*.raytrace" />
+    <None Include="**/*.urtshader" />
+    <None Include="**/*.asmdef" />
+    <None Include="**/*.txt" />
+    <None Include="**/*.xml" />
+    <None Include="**/*.fnt" />
+    <None Include="**/*.cd" />
+    <None Include="**/*.rsp" />
+    <None Include="**/*.asmref" />
+    <None Include="../../ECSaveGenerated/**/*.uxml" />
+    <None Include="../../ECSaveGenerated/**/*.uss" />
+    <None Include="../../ECSaveGenerated/**/*.shader" />
+    <None Include="../../ECSaveGenerated/**/*.compute" />
+    <None Include="../../ECSaveGenerated/**/*.cginc" />
+    <None Include="../../ECSaveGenerated/**/*.hlsl" />
+    <None Include="../../ECSaveGenerated/**/*.glslinc" />
+    <None Include="../../ECSaveGenerated/**/*.template" />
+    <None Include="../../ECSaveGenerated/**/*.raytrace" />
+    <None Include="../../ECSaveGenerated/**/*.urtshader" />
+    <None Include="../../ECSaveGenerated/**/*.asmdef" />
+    <None Include="../../ECSaveGenerated/**/*.txt" />
+    <None Include="../../ECSaveGenerated/**/*.xml" />
+    <None Include="../../ECSaveGenerated/**/*.fnt" />
+    <None Include="../../ECSaveGenerated/**/*.cd" />
+    <None Include="../../ECSaveGenerated/**/*.rsp" />
+    <None Include="../../ECSaveGenerated/**/*.asmref" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Contracts/ECSave.Contracts.gen.csproj" />
+    <ProjectReference Include="../EcsGateway/ECSave.EcsGateway.gen.csproj" />
+    <ProjectReference Include="../Codec/ECSave.Codec.gen.csproj" />
+    <ProjectReference Include="../Dod/ECSave.Dod.gen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <UpmProjectReference Include="Unity.Entities.gen.csproj" />
+    <UpmProjectReference Include="Unity.Collections.gen.csproj" />
+    <UpmProjectReference Include="Unity.Mathematics.gen.csproj" />
+    <UpmProjectReference Include="Unity.Burst.gen.csproj" />
+    <UpmProjectReference Include="UniTask.gen.csproj" />
+    <UpmProjectReference Include="UnityEngine.UI.gen.csproj" />
+    <UpmProjectReference Include="UnityEditor.UI.gen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Unity.Cecil.Awesome.dll" />
+    <Reference Include="Unity.Collections.LowLevel.ILSupport.dll" />
+    <Reference Include="Unity.SharpZipLib.dll" />
+    <Reference Include="nunit.framework.dll" />
+    <Reference Include="NuGetForUnity.PluginAPI.dll" />
+    <Reference Include="Newtonsoft.Json.dll" />
+    <Reference Include="Mono.Cecil.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <UnityVersionDefine Include="com.cysharp.unitask">
+      <Expression>2.5.11</Expression>
+      <Define>ECSAVE_HAS_UNITASK</Define>
+    </UnityVersionDefine>
+  </ItemGroup>
+  <!-- This assembly's own analyzer scope file, so its scoped analyzers, ruleset, globalconfig and additional files apply here. Projects that reference this one receive the same file automatically. -->
+  <Import Project="$(MSBuildProjectDirectory)/ECSave.Runtime.Analyzers.gen.props" Condition="Exists('$(MSBuildProjectDirectory)/ECSave.Runtime.Analyzers.gen.props')" />
+</Project>

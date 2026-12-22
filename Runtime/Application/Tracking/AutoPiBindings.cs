@@ -148,7 +148,7 @@ namespace ECSave.Application.Tracking
             AreLiveAutoSlots((StoredPersistentId*)_ids.GetUnsafeReadOnlyPtr(), (byte*)_flags.GetUnsafeReadOnlyPtr(), Length);
 
         [BurstCompile]
-        private static unsafe bool AreLiveAutoSlots(StoredPersistentId* ids, byte* flags, int count)
+        internal static unsafe bool AreLiveAutoSlots(StoredPersistentId* ids, byte* flags, int count)
         {
             for (int i = 0; i < count; i++)
                 if (ids[i].Kind != StoredPersistentIdKind.AutoAssigned || (flags[i] & PiFlags.Exists) == 0) return false;

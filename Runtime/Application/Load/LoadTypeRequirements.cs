@@ -123,11 +123,11 @@ namespace ECSave.Application.Load
         }
 
         [BurstCompile]
-        private static unsafe bool CoversEveryEntityInOrder(DecodeSectionView* section, int length) =>
+        internal static unsafe bool CoversEveryEntityInOrder(DecodeSectionView* section, int length) =>
             section->CoversEveryEntityInOrder(length);
 
         [BurstCompile]
-        private static unsafe bool AssignUniformRange(PlanEntry* entries, int length, int typeCount)
+        internal static unsafe bool AssignUniformRange(PlanEntry* entries, int length, int typeCount)
         {
             for (int i = 0; i < length; i++)
                 if (entries[i].Action != PlanAction.Update || entries[i].EntityIndex != i ||

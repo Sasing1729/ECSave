@@ -331,16 +331,21 @@ namespace ECSave.Editor
             }
 
             Type scope = matches[0];
-            var assembly = CompilationPipeline.GetAssemblies(AssembliesType.Editor)
-                .FirstOrDefault(candidate => candidate.name == scope.Assembly.GetName().Name);
             string assemblyName = scope.Assembly.GetName().Name;
-            _scopeAsset = assembly?.sourceFiles.FirstOrDefault(path => Path.GetFileNameWithoutExtension(path) == scope.Name);
+            var project = CompilationPipeline.GetProjects(ProjectTarget.Editor)
+                .FirstOrDefault(candidate => candidate.name == assemblyName);
+            _scopeAsset = project?.sourceFileRelativePaths
+                .Select(relativePath => relativePath.Replace('/', Path.DirectorySeparatorChar))
+                .Select(relativePath => Path.IsPathRooted(relativePath)
+                    ? relativePath
+                    : Path.Combine(ProjectDirectory, relativePath))
+                .FirstOrDefault(path => Path.GetFileNameWithoutExtension(path) == scope.Name);
             var missing = RequiredAssemblies.Where(name =>
-                assembly == null || assembly.name != name && !assembly.assemblyReferences.Any(reference => reference.name == name));
+                project == null || !project.referencedProjects.Contains(name, StringComparer.Ordinal));
             string missingList = string.Join(", ", missing);
             if (missingList.Length != 0)
             {
-                _scopeAsset = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assemblyName);
+                _scopeAsset = project?.projectFilePath;
                 ShowAffectedFile();
                 Report($"Add {missingList} to assembly '{scope.Assembly.GetName().Name}', then recompile.", false, false);
                 return;

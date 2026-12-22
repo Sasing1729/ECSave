@@ -5,6 +5,7 @@ using ECSave.Schema;
 
 namespace ECSave.Editor
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class LockDataPublisher
     {
         internal const string SourceName = "ECSave.LockData.g.cs";

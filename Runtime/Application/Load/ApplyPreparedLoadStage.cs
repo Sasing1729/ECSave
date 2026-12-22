@@ -26,6 +26,7 @@ namespace ECSave.Application.Load
         }
     }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class ApplyPreparedLoadStage : IStage<PreparedLoad, AppliedLoad>
     {
         internal static readonly ProfilerMarker PiPreparationWork = new ProfilerMarker("ECSave.Load.L6.PiPreparation");

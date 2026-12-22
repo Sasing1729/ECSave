@@ -23,16 +23,17 @@ namespace ECSave.Editor
             string baseline = Environment.GetEnvironmentVariable("ECSAVE_SCHEMA_BASELINE");
             string project = Directory.GetParent(UnityEngine.Application.dataPath).FullName;
             bool includesTests = (report.summary.options & BuildOptions.IncludeTestAssemblies) != 0;
-            var playerAssemblies = new HashSet<string>(CompilationPipeline.GetAssemblies(
-                AssembliesType.PlayerWithoutTestAssemblies).Select(assembly => assembly.name),
+            var playerProjects = new HashSet<string>(CompilationPipeline.GetProjects(ProjectTarget.Player)
+                .Select(project => project.name),
                 StringComparer.Ordinal);
-            var editorAssemblies = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor).Select(assembly => assembly.name),
+            var editorProjects = new HashSet<string>(CompilationPipeline.GetProjects(ProjectTarget.Editor)
+                .Select(project => project.name),
                 StringComparer.Ordinal);
-            editorAssemblies.ExceptWith(playerAssemblies);
+            editorProjects.ExceptWith(playerProjects);
             try
             {
                 SchemaProjectValidation.ValidatePlayerBuild(project, RequiresTrustedBaseline(continuousIntegration, development, includesTests), baseline,
-                    message => Debug.LogWarning(message), type => !editorAssemblies.Contains(type.Assembly.GetName().Name));
+                    message => Debug.LogWarning(message), type => !editorProjects.Contains(type.Assembly.GetName().Name));
             }
             catch (SchemaUpdateException error)
             {

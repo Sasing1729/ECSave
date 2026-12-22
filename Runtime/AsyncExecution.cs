@@ -10,6 +10,7 @@ namespace ECSave
 {
     internal enum WorkerCompletion { Default, ContinueLoad, ReleaseBuffers }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class AsyncExecution
     {
 #if ECSAVE_HAS_UNITASK && !ECSAVE_USE_AWAITABLE
