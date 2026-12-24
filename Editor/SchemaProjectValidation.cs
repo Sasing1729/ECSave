@@ -27,11 +27,14 @@ namespace ECSave.Editor
         internal static void ValidateBuildHistory(LockFile current, bool strictBaseline, string reference,
             Func<string, LockFile> readBaseline, Action<string> warning)
         {
-            if (strictBaseline && (string.IsNullOrWhiteSpace(reference) || reference == "HEAD"))
+            bool initialSchema = SchemaBaseline.IsInitial(current);
+            bool requiresBaseline = strictBaseline && !initialSchema;
+            string comparison = initialSchema && (string.IsNullOrWhiteSpace(reference) || reference == "HEAD") ? null : reference;
+            if (requiresBaseline && (string.IsNullOrWhiteSpace(reference) || reference == "HEAD"))
                 throw new ArgumentException("Set ECSAVE_SCHEMA_BASELINE to a prior trusted Git commit or lock file before building in CI or release mode.");
             LockFile baseline;
-            try { baseline = readBaseline(reference); }
-            catch (SchemaBaselineUnavailableException error) when (!strictBaseline && reference == null)
+            try { baseline = readBaseline(comparison); }
+            catch (SchemaBaselineUnavailableException error) when (!requiresBaseline && comparison == null)
             {
                 warning($"ECSave history was not verified. {error.Message}");
                 return;
