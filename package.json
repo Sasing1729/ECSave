@@ -2,9 +2,9 @@
   "name": "com.ecsave.core",
   "displayName": "ECSave",
   "version": "0.1.1",
-  "unity": "6000.6",
+  "unity": "7000.0",
   "description": "ECS save/load module (ECSave)",
   "dependencies": {
-    "com.unity.entities": "1.5.0"
+    "com.unity.entities": "7.0.0"
   }
 }
