@@ -14,38 +14,44 @@ namespace ECSave.Editor
         {
             var active = current.Types.ToDictionary(type => type.TypeKey);
             var archived = current.ArchivedTypes.ToDictionary(type => type.TypeKey);
-            foreach (var old in baseline.Types.Concat(baseline.ArchivedTypes))
+            foreach (var old in baseline.Types)
+                RequireTypePreserved(old, false, active, archived);
+            foreach (var old in baseline.ArchivedTypes)
+                RequireTypePreserved(old, true, active, archived);
+        }
+
+        private static void RequireTypePreserved(LockType old, bool wasArchived, Dictionary<ulong, LockType> active,
+            Dictionary<ulong, LockType> archived)
+        {
+            bool isActive = active.TryGetValue(old.TypeKey, out var updated);
+            if (!isActive && !archived.TryGetValue(old.TypeKey, out updated))
+                throw new SchemaUpdateException("ECSS002", $"TypeKey {TypeKeyFormatter.Format(old.TypeKey)} for '{old.FullName}' is missing from the lock and archive.");
+            if (isActive && wasArchived)
+                throw new SchemaUpdateException("ECSS003", $"Archived TypeKey {TypeKeyFormatter.Format(old.TypeKey)} was reused by '{updated.FullName}'.");
+            if (updated.Kind != old.Kind || updated.FullName != old.FullName && !updated.TypeRenames.Any(rename => rename.From == old.FullName))
+                throw new SchemaUpdateException("ECSS003", $"TypeKey {TypeKeyFormatter.Format(old.TypeKey)} changed its logical type from '{old.FullName}' to '{updated.FullName}'.");
+            if (old.ConfirmedVersion != null && updated.ConfirmedVersion != old.ConfirmedVersion)
+                throw new SchemaUpdateException("ECSS005", $"The confirmedVersion of '{old.FullName}' must remain '{old.ConfirmedVersion}'.");
+
+            var before = old.History.Append(old.Current).ToArray();
+            var after = updated.History.Append(updated.Current).ToArray();
+            if (old.Kind == "identity")
             {
-                bool isActive = active.TryGetValue(old.TypeKey, out var updated);
-                if (!isActive && !archived.TryGetValue(old.TypeKey, out updated))
-                    throw new SchemaUpdateException("ECSS002", $"TypeKey {TypeKeyFormatter.Format(old.TypeKey)} for '{old.FullName}' is missing from the lock and archive.");
-                if (isActive && baseline.ArchivedTypes.Contains(old))
-                    throw new SchemaUpdateException("ECSS003", $"Archived TypeKey {TypeKeyFormatter.Format(old.TypeKey)} was reused by '{updated.FullName}'.");
-                if (updated.Kind != old.Kind || updated.FullName != old.FullName && !updated.TypeRenames.Any(rename => rename.From == old.FullName))
-                    throw new SchemaUpdateException("ECSS003", $"TypeKey {TypeKeyFormatter.Format(old.TypeKey)} changed its logical type from '{old.FullName}' to '{updated.FullName}'.");
-                if (old.ConfirmedVersion != null && updated.ConfirmedVersion != old.ConfirmedVersion)
-                    throw new SchemaUpdateException("ECSS005", $"The confirmedVersion of '{old.FullName}' must remain '{old.ConfirmedVersion}'.");
-
-                var before = old.History.Append(old.Current).ToArray();
-                var after = updated.History.Append(updated.Current).ToArray();
-                if (old.Kind == "identity")
-                {
-                    if (old.ConfirmedVersion != null && old.Current.SchemaHash != updated.Current.SchemaHash)
-                        throw new SchemaUpdateException("ECSS014", $"The confirmed identity '{old.FullName}' changed its schema.");
-                }
-                else if (after.Length < before.Length || !before.Select(schema => schema.SchemaHash)
-                    .SequenceEqual(after.Take(before.Length).Select(schema => schema.SchemaHash)))
-                    throw new SchemaUpdateException("ECSS007", $"'{old.FullName}' must preserve its committed schema history.");
-
-                if (old.Renames.Any(rename => !updated.Renames.Any(item => item.From == rename.From && item.To == rename.To)) ||
-                    old.Defaults.Any(value => !updated.Defaults.Any(item => item.Field == value.Field && item.Value == value.Value)) ||
-                    old.TypeRenames.Any(rename => !updated.TypeRenames.Any(item => item.From == rename.From)) ||
-                    old.Widenings.Any(w => !updated.Widenings.Any(item => item.FromSchemaHash == w.FromSchemaHash &&
-                        item.ToSchemaHash == w.ToSchemaHash && item.Field == w.Field)) ||
-                    old.Steps.Any(step => !updated.Steps.Any(item => item.FromSchemaHash == step.FromSchemaHash &&
-                        item.ToSchemaHash == step.ToSchemaHash)))
-                    throw new SchemaUpdateException("ECSS007", $"'{old.FullName}' must preserve its committed migration declarations.");
+                if (old.ConfirmedVersion != null && old.Current.SchemaHash != updated.Current.SchemaHash)
+                    throw new SchemaUpdateException("ECSS014", $"The confirmed identity '{old.FullName}' changed its schema.");
             }
+            else if (after.Length < before.Length || !before.Select(schema => schema.SchemaHash)
+                .SequenceEqual(after.Take(before.Length).Select(schema => schema.SchemaHash)))
+                throw new SchemaUpdateException("ECSS007", $"'{old.FullName}' must preserve its committed schema history.");
+
+            if (old.Renames.Any(rename => !updated.Renames.Any(item => item.From == rename.From && item.To == rename.To)) ||
+                old.Defaults.Any(value => !updated.Defaults.Any(item => item.Field == value.Field && item.Value == value.Value)) ||
+                old.TypeRenames.Any(rename => !updated.TypeRenames.Any(item => item.From == rename.From)) ||
+                old.Widenings.Any(w => !updated.Widenings.Any(item => item.FromSchemaHash == w.FromSchemaHash &&
+                    item.ToSchemaHash == w.ToSchemaHash && item.Field == w.Field)) ||
+                old.Steps.Any(step => !updated.Steps.Any(item => item.FromSchemaHash == step.FromSchemaHash &&
+                    item.ToSchemaHash == step.ToSchemaHash)))
+                throw new SchemaUpdateException("ECSS007", $"'{old.FullName}' must preserve its committed migration declarations.");
         }
 
         internal static IEnumerable<string> FindPossibleRenames(LockFile baseline, LockFile current)

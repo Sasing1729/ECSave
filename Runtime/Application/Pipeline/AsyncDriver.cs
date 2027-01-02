@@ -18,6 +18,10 @@ namespace ECSave.Application.Pipeline
         [ThreadStatic] internal static long FrameDeadlineTicks;
         internal static readonly ProfilerMarker MainThreadWork = new ProfilerMarker("ECSave.AsyncPipeline.MainThread");
         internal static readonly ProfilerMarker CompleteJobsWork = new ProfilerMarker("ECSave.AsyncPipeline.CompleteJobs");
+
+        internal static bool ShouldYieldForFrameDeadline() =>
+            FrameDeadlineTicks != 0 && Stopwatch.GetTimestamp() >= FrameDeadlineTicks;
+
 #if ENABLE_PROFILER
         [ThreadStatic] internal static Action<StageWait, long> YieldTiming;
 #endif

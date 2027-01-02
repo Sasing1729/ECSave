@@ -23,6 +23,7 @@ namespace ECSave.Application.Load
             CompressionEnabled = compressionEnabled;
         }
 
+        internal byte[] Data => _data;
         internal Stream OpenRead() => _data == null ? _openRead() : new MemoryStream(_data, writable: false);
 
         internal LoadReadRequest(Func<Stream> openRead, bool compressionEnabled)
@@ -83,6 +84,13 @@ namespace ECSave.Application.Load
             private unsafe void Read()
             {
                 _gate.ThrowIfCancellationRequested();
+                var data = _request.Data;
+                if (data != null)
+                {
+                    Output = ReadByteArray(data);
+                    return;
+                }
+
                 var stream = _request.OpenRead() ?? throw new InvalidOperationException("Missing input stream.");
                 try
                 {
@@ -117,6 +125,42 @@ namespace ECSave.Application.Load
                     try { stream.Dispose(); }
                     catch { /* Disposing input must not replace the Load result. */ }
                 }
+            }
+
+            private unsafe RawSaveBytes ReadByteArray(byte[] source)
+            {
+                if (source.Length < sizeof(uint)) throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+
+                fixed (byte* bytes = source)
+                {
+                    uint magic = CanonicalFormat.ReadU32(bytes);
+                    if (magic == SaveFormatConstants.MagicSaveData)
+                    {
+                        if (_inspectFormatVersion != null)
+                        {
+                            if (source.Length < SaveDataFrameFormat.VersionPrefixSize)
+                                throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+                            _inspectFormatVersion(SaveDataFrameFormat.FormatVersion(bytes));
+                        }
+                        if (source.Length > SaveFormatConstants.MaxUncompressedSize)
+                            throw new PipelineFailureException(StoredErrorCode.LimitExceeded);
+                        _gate.ThrowIfCancellationRequested();
+                        var output = _buffers.AllocateArray<byte>(source.Length, NativeArrayOptions.UninitializedMemory);
+                        UnsafeUtility.MemCpy(output.GetUnsafePtr(), bytes, source.Length);
+                        return new RawSaveBytes(output);
+                    }
+
+                    if (magic == SaveFormatConstants.MagicCompressed)
+                    {
+                        if (!_request.CompressionEnabled) throw new PipelineFailureException(StoredErrorCode.FeatureMismatch);
+                        if (source.Length < Compression.HeaderSize)
+                            throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+                        RequireValid(Compression.TryParseHeader(bytes, out var header));
+                        return ReadCompressedMemory(new ArraySegment<byte>(source), Compression.HeaderSize, in header);
+                    }
+                }
+
+                throw new PipelineFailureException(StoredErrorCode.BadMagic);
             }
 
             private unsafe RawSaveBytes ReadMemoryStream(MemoryStream stream, byte[] prefix, int prefixLength)
@@ -170,6 +214,9 @@ namespace ECSave.Application.Load
 
             private unsafe RawSaveBytes ReadCompressed(Stream stream, in CompressedHeader header)
             {
+                if (stream is MemoryStream memoryStream && memoryStream.TryGetBuffer(out ArraySegment<byte> segment))
+                    return ReadCompressedMemory(segment, memoryStream.Position, in header);
+
                 var frame = new byte[Compression.BlockHeaderSize];
                 var blocks = new StoredBlock[header.BlockCount];
                 byte* versionPrefix = stackalloc byte[SaveDataFrameFormat.VersionPrefixSize];
@@ -214,6 +261,71 @@ namespace ECSave.Application.Load
                     blocks[index] = default;
                 }
                 return new RawSaveBytes(output);
+            }
+
+            private unsafe RawSaveBytes ReadCompressedMemory(ArraySegment<byte> segment, long position,
+                in CompressedHeader header)
+            {
+                if (position < 0 || position > segment.Count)
+                    throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+
+                int cursor = segment.Offset + (int)position;
+                int dataStart = cursor;
+                int end = segment.Offset + segment.Count;
+                int blockCount = (int)header.BlockCount;
+                int verifiedLength = 0;
+                long compressedTotal = Compression.HeaderSize;
+                byte* versionPrefix = stackalloc byte[SaveDataFrameFormat.VersionPrefixSize];
+
+                fixed (byte* source = segment.Array)
+                {
+                    for (int index = 0; index < blockCount; index++)
+                    {
+                        _gate.ThrowIfCancellationRequested();
+                        if (end - cursor < Compression.BlockHeaderSize)
+                            throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+
+                        byte mode = source[cursor];
+                        uint stored = CanonicalFormat.ReadU32(source + cursor + 1);
+                        RequireValid(Compression.CheckBlock(in header, index, mode, stored));
+                        cursor += Compression.BlockHeaderSize;
+                        if (stored > end - cursor)
+                            throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+
+                        int length = Compression.BlockLength(header.UncompressedSize, index);
+                        int prefixLength = index == 0 && _inspectFormatVersion != null &&
+                            length >= SaveDataFrameFormat.VersionPrefixSize
+                            ? SaveDataFrameFormat.VersionPrefixSize : 0;
+                        RequireValid(Compression.ValidateBlockAndReadPrefix(mode, source + cursor, (int)stored,
+                            length, versionPrefix, prefixLength));
+                        if (prefixLength != 0 && CanonicalFormat.ReadU32(versionPrefix) == SaveFormatConstants.MagicSaveData)
+                            _inspectFormatVersion(SaveDataFrameFormat.FormatVersion(versionPrefix));
+
+                        cursor += (int)stored;
+                        verifiedLength += length;
+                        compressedTotal += Compression.BlockHeaderSize + stored;
+                    }
+
+                    if (cursor != end) throw new PipelineFailureException(StoredErrorCode.BoundsExceeded);
+                    RequireValid(Compression.CheckTotals(in header, compressedTotal));
+                    _gate.ThrowIfCancellationRequested();
+
+                    var output = _buffers.AllocateArray<byte>(verifiedLength, NativeArrayOptions.UninitializedMemory);
+                    byte* destination = (byte*)output.GetUnsafePtr();
+                    cursor = dataStart;
+                    for (int index = 0; index < blockCount; index++)
+                    {
+                        _gate.ThrowIfCancellationRequested();
+                        byte mode = source[cursor];
+                        int stored = (int)CanonicalFormat.ReadU32(source + cursor + 1);
+                        cursor += Compression.BlockHeaderSize;
+                        int length = Compression.BlockLength(header.UncompressedSize, index);
+                        RequireValid(Compression.DecompressBlock(mode, source + cursor, stored, destination, length));
+                        cursor += stored;
+                        destination += length;
+                    }
+                    return new RawSaveBytes(output);
+                }
             }
 
             private readonly struct StoredBlock

@@ -15,9 +15,13 @@ namespace ECSave.Application.Pipeline
 
     internal interface IStageRun<TOut>
     {
+        /// <summary>Advances the stage and returns <see cref="StageWait.None"/> when it has completed.</summary>
         StageWait Poll();
         JobHandle PendingJobs { get; }
         Action PendingWork { get; }
+
+        /// <summary>Gets the completed stage output.</summary>
+        /// <remarks>Only read after <see cref="Poll"/> returns <see cref="StageWait.None"/>.</remarks>
         TOut Output { get; }
     }
 

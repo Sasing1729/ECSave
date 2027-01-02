@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 
 namespace ECSave.Application.Pipeline
 {
@@ -49,6 +48,7 @@ namespace ECSave.Application.Pipeline
         private readonly IStage<TMid, TOut> _secondStage;
         private readonly StageServices _services;
         private IStageRun<TOut> _secondRun;
+        private bool _completed;
 
         public ChainedRun(IStageRun<TMid> firstRun, IStage<TMid, TOut> secondStage, StageServices services)
         {
@@ -61,6 +61,8 @@ namespace ECSave.Application.Pipeline
 
         public StageWait Poll()
         {
+            if (_completed) return StageWait.None;
+
             while (true)
             {
                 if (IsFirstActive)
@@ -70,18 +72,19 @@ namespace ECSave.Application.Pipeline
                     TMid middle = _firstRun.Output;
                     _secondRun = _secondStage.Start(middle, _services) ??
                         throw new InvalidOperationException("A pipeline stage returned a null run.");
-                    if (AsyncDriver.FrameDeadlineTicks != 0 && Stopwatch.GetTimestamp() >= AsyncDriver.FrameDeadlineTicks)
-                        return StageWait.NextFrame;
+                    if (AsyncDriver.ShouldYieldForFrameDeadline()) return StageWait.NextFrame;
                     continue;
                 }
-                return _secondRun.Poll();
+                StageWait wait = _secondRun.Poll();
+                _completed = wait == StageWait.None;
+                return wait;
             }
         }
 
         public Unity.Jobs.JobHandle PendingJobs => IsFirstActive ? _firstRun.PendingJobs : _secondRun.PendingJobs;
         public Action PendingWork => IsFirstActive ? _firstRun.PendingWork : _secondRun.PendingWork;
-        public TOut Output => IsFirstActive
-            ? throw new InvalidOperationException("Pipeline output is not available until all stages complete.")
-            : _secondRun.Output;
+        public TOut Output => _completed
+            ? _secondRun.Output
+            : throw new InvalidOperationException("Pipeline output is not available until all stages complete.");
     }
 }

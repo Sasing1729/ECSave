@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Threading;
 using ECSave.Application.Execution;
 using ECSave.Dod.Jobs;
 using ECSave.Dod.Store;
@@ -11,16 +12,22 @@ using Unity.Jobs;
 
 namespace ECSave.Application.Tracking
 {
-    internal sealed class AutoPiBindings
+    internal sealed class AutoPiBindings : IWorkerSafeDisposable
     {
+        private const int MaximumRetainedIndexCapacity = 131_072;
+        private static Dictionary<StoredPersistentId, PiStateRecord> _pooledIndex;
+
         private PiSlotSnapshot _snapshot;
         private readonly BufferScope _slots;
+        private Dictionary<StoredPersistentId, PiStateRecord> _ownedIndex;
         private IReadOnlyDictionary<StoredPersistentId, PiStateRecord> _bindings;
+        internal bool IsDisposed { get; private set; }
         internal PiSlotSnapshot Slots => _slots.IsDisposed ? default : _snapshot;
 
         internal AutoPiBindings(PiStateManager state, BufferScope buffers)
         {
             _slots = buffers.Own(new BufferScope());
+            buffers.Own(this);
             _snapshot = state.CaptureLoadStart(_slots, out var pending);
             pending.Complete();
         }
@@ -28,18 +35,20 @@ namespace ECSave.Application.Tracking
         internal AutoPiBindings(PiStateManager state, BufferScope buffers, out Unity.Jobs.JobHandle pending)
         {
             _slots = buffers.Own(new BufferScope());
+            buffers.Own(this);
             _snapshot = state.CaptureLoadStart(_slots, out pending);
         }
 
         internal void IndexRecords(bool retainForApply = false)
         {
-            if (_bindings == null && _slots.IsDisposed) throw new System.ObjectDisposedException(nameof(AutoPiBindings));
+            if (IsDisposed || (_bindings == null && _slots.IsDisposed))
+                throw new System.ObjectDisposedException(nameof(AutoPiBindings));
             if (_bindings == null)
             {
                 if (retainForApply && _snapshot.Length >= PiStateManager.ParallelCopyThreshold && _snapshot.AllLiveAuto())
-                    _bindings = new DeferredAutoPiIndex(_snapshot, _slots);
+                    _bindings = new DeferredAutoPiIndex(_snapshot, _slots, this);
                 else
-                    _bindings = _snapshot.BuildIndex(liveAutoOnly: true);
+                    _bindings = CreateIndex(_snapshot);
             }
             if (!retainForApply && !_slots.IsDisposed)
             {
@@ -79,31 +88,77 @@ namespace ECSave.Application.Tracking
         {
             return TryGetOriginal(current.Id, out var original) && new OriginalBinding(original).Matches(current);
         }
+
+        internal Dictionary<StoredPersistentId, PiStateRecord> CreateIndex(PiSlotSnapshot snapshot)
+        {
+            var index = Interlocked.Exchange(ref _pooledIndex, null) ?? new Dictionary<StoredPersistentId, PiStateRecord>();
+            try
+            {
+                snapshot.BuildIndex(liveAutoOnly: true, bindings: index);
+                _ownedIndex = index;
+                return index;
+            }
+            catch
+            {
+                ReturnIndex(index);
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            IsDisposed = true;
+            _bindings = null;
+            var index = Interlocked.Exchange(ref _ownedIndex, null);
+            if (index != null) ReturnIndex(index);
+        }
+
+        private static void ReturnIndex(Dictionary<StoredPersistentId, PiStateRecord> index)
+        {
+            if (index.Capacity > MaximumRetainedIndexCapacity) return;
+            index.Clear();
+            Interlocked.CompareExchange(ref _pooledIndex, index, null);
+        }
     }
 
     internal sealed class DeferredAutoPiIndex : IReadOnlyDictionary<StoredPersistentId, PiStateRecord>
     {
         private readonly PiSlotSnapshot _snapshot;
         private readonly BufferScope _lease;
+        private readonly AutoPiBindings _owner;
         private Dictionary<StoredPersistentId, PiStateRecord> _records;
 
-        internal DeferredAutoPiIndex(PiSlotSnapshot snapshot, BufferScope lease)
+        internal DeferredAutoPiIndex(PiSlotSnapshot snapshot, BufferScope lease, AutoPiBindings owner)
         {
             _snapshot = snapshot;
             _lease = lease;
+            _owner = owner;
         }
 
         internal Dictionary<StoredPersistentId, PiStateRecord> Records
         {
             get
             {
+                EnsureAlive();
                 if (_records != null) return _records;
                 if (_lease.IsDisposed) throw new System.ObjectDisposedException(nameof(DeferredAutoPiIndex));
-                return _records = _snapshot.BuildIndex(liveAutoOnly: true);
+                return _records = _owner.CreateIndex(_snapshot);
             }
         }
 
-        public int Count => _snapshot.Length;
+        public int Count
+        {
+            get
+            {
+                EnsureAlive();
+                return _snapshot.Length;
+            }
+        }
+
+        private void EnsureAlive()
+        {
+            if (_owner.IsDisposed) throw new System.ObjectDisposedException(nameof(DeferredAutoPiIndex));
+        }
         public PiStateRecord this[StoredPersistentId key] => Records[key];
         public bool TryGetValue(StoredPersistentId key, out PiStateRecord value) => Records.TryGetValue(key, out value);
         public bool ContainsKey(StoredPersistentId key) => Records.ContainsKey(key);
@@ -203,7 +258,10 @@ namespace ECSave.Application.Tracking
                 _entities[slot] == original.Entity && _generations[slot] == original.Generation && _flags[slot] == original.Flags;
         }
 
-        internal Dictionary<StoredPersistentId, PiStateRecord> BuildIndex(bool liveAutoOnly)
+        internal Dictionary<StoredPersistentId, PiStateRecord> BuildIndex(bool liveAutoOnly) => BuildIndex(liveAutoOnly, null);
+
+        internal Dictionary<StoredPersistentId, PiStateRecord> BuildIndex(bool liveAutoOnly,
+            Dictionary<StoredPersistentId, PiStateRecord> bindings)
         {
             int capacity = _count;
             if (liveAutoOnly)
@@ -212,7 +270,12 @@ namespace ECSave.Application.Tracking
                 for (int slot = 0; slot < _ids.Length; slot++)
                     if (IsLiveAuto(slot)) capacity++;
             }
-            var bindings = new Dictionary<StoredPersistentId, PiStateRecord>(capacity);
+            if (bindings == null) bindings = new Dictionary<StoredPersistentId, PiStateRecord>(capacity);
+            else
+            {
+                bindings.Clear();
+                bindings.EnsureCapacity(capacity);
+            }
             if (capacity == 0) return bindings;
             for (int slot = 0; slot < _ids.Length; slot++)
             {
